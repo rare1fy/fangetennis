@@ -2,7 +2,7 @@ import { supportShoulders } from './limbIK';
 import { Quaternion, Vector3 } from 'three';
 import { tempo } from '../core/tempo';
 import {
-  pose,
+  stridePose,
   prepare,
   groundFeet,
   courtStride,
@@ -170,11 +170,11 @@ export function createRallyPose() {
     const opponent = front ? state.x : state.ai;
     m.rotation.set(
       0,
-      (front ? 0 : Math.PI) + sign * (clamp((opponent - x) * 0.052, -0.4, 0.4) + cycle.lean * 0.31),
+      (front ? 0 : Math.PI) + sign * (clamp((opponent - x) * 0.052, -0.4, 0.4) + cycle.bodyLean * 0.31),
       0,
       'YXZ',
     );
-    pose(m, time, run, hit, true, stroke, cycle.step, cycle.lean * sign);
+    stridePose(m, time, cycle, front, run, hit, stroke);
     let landing: Landing;
     const result = () => {
       supportShoulders(m);

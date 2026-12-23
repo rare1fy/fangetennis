@@ -8,7 +8,7 @@ import {
   clipspec,
   courtStride,
   groundFeet,
-  pose,
+  stridePose,
   prepare,
   sampleAthlete,
   type Athlete,
@@ -158,10 +158,10 @@ function run(m: Athlete, id: number, soles: number[]) {
         x = (f - 30) * dx * step,
         z = (-6.5 + (f - 30) * dz * step) * sign;
       const c = move(side, x, z, t, 'live', { to: 0 }, scale);
-      pose(m, t, c.run, 1, true, 'Drive', c.step, c.lean * sign);
-      prepare(m, !!side, c.run, 1);
       m.position.set(x, 0.025, z);
-      m.rotation.set(0, (side ? 0 : Math.PI) + sign * (clamp(-x * 0.052, -0.4, 0.4) + c.lean * 0.31), 0);
+      m.rotation.set(0, (side ? 0 : Math.PI) + sign * (clamp(-x * 0.052, -0.4, 0.4) + c.bodyLean * 0.31), 0);
+      stridePose(m, t, c, !!side, c.run, 1, 'Drive');
+      prepare(m, !!side, c.run, 1);
       courtStride(m, c, side, c.run, 1);
       groundFeet(m);
       m.updateMatrixWorld(true);

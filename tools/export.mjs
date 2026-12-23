@@ -140,7 +140,7 @@ for (const [look, name] of looks.entries()) {
     source.mimeType = 'image/png';
   }
   const { g, bones, body } = source;
-  polishNormals(g);
+  polishNormals(g, body);
   const provenance = source.provenance;
   if (look < 6 && !provenance)
     throw Error('Use --source with the generated Hunyuan meshes and the matching orthographic views');

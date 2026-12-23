@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { expect, test } from 'vitest';
 import { Match } from '../src/core/match';
-import { athlete, courtStride, groundFeet, pose, prepare } from '../src/present/athletes';
+import { athlete, courtStride, groundFeet, prepare, stridePose } from '../src/present/athletes';
 import { disposeScenes } from '../src/present/dispose';
 import { clamp, courtScales, createFootwork } from '../src/present/motion';
 
@@ -66,14 +66,14 @@ test.each([30, 60, 120])('loaded feet resist court drift at %i Hz', (hz) => {
             x = (t - 0.5) * dx * v,
             z = (-6.5 + (t - 0.5) * dz * v) * sign;
           const cycle = move(side, x, z, t, 'live', { to: 0 }, scale);
-          pose(m, t, cycle.run, 1, true, 'Drive', cycle.step, cycle.lean * sign);
-          prepare(m, !!side, cycle.run, 1);
           m.position.set(x, 0.025, z);
           m.rotation.set(
             0,
-            (side ? 0 : Math.PI) + sign * (clamp(-x * 0.052, -0.4, 0.4) + cycle.lean * 0.31),
+            (side ? 0 : Math.PI) + sign * (clamp(-x * 0.052, -0.4, 0.4) + cycle.bodyLean * 0.31),
             0,
           );
+          stridePose(m, t, cycle, !!side, cycle.run, 1, 'Drive');
+          prepare(m, !!side, cycle.run, 1);
           courtStride(m, cycle, side, cycle.run, 1);
           groundFeet(m);
           m.updateMatrixWorld(true);

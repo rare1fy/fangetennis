@@ -9,6 +9,29 @@ import { readMesh } from './mesh-io.mjs';
 import { roster } from './roster.mjs';
 export { looks } from './roster.mjs';
 
+// Some tiny edges are shorter than one position quantization step. Omit
+// collapsed triangles from the runtime index only. Keep the full GLB intact.
+function packedIndices(indices, xyz) {
+  const out = new Uint16Array(indices.length);
+  let count = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i] * 3,
+      b = indices[i + 1] * 3,
+      c = indices[i + 2] * 3;
+    const ux = xyz[b] - xyz[a],
+      uy = xyz[b + 1] - xyz[a + 1],
+      uz = xyz[b + 2] - xyz[a + 2];
+    const vx = xyz[c] - xyz[a],
+      vy = xyz[c + 1] - xyz[a + 1],
+      vz = xyz[c + 2] - xyz[a + 2];
+    if (uy * vz === uz * vy && uz * vx === ux * vz && ux * vy === uy * vx) continue;
+    out[count++] = indices[i];
+    out[count++] = indices[i + 1];
+    out[count++] = indices[i + 2];
+  }
+  return out.subarray(0, count);
+}
+
 export async function packCast(dir, dest, looks = roster(dir)) {
   const jerseys = join(dest, 'jerseys');
   await mkdir(jerseys, { recursive: true });
@@ -17,8 +40,7 @@ export async function packCast(dir, dest, looks = roster(dir)) {
   for (const [id, name] of looks.entries()) {
     const { g, bones, body, texture } = readMesh(join(dir, name + '.glb'));
     const { position, normal, uv, color, skinIndex, skinWeight } = g.attributes;
-    const count = position.count,
-      faces = g.index.count / 3;
+    const count = position.count;
     if (count >= 65536) throw Error(name + ' needs 32bit indices');
     if (!texture || !uv) throw Error('Missing albedo or UVs for ' + name);
     let box;
@@ -53,8 +75,10 @@ export async function packCast(dir, dest, looks = roster(dir)) {
     function add(a) {
       parts.push(Buffer.from(a.buffer, a.byteOffset, a.byteLength));
     }
-    add(Uint16Array.from(g.index.array));
-    add(Uint16Array.from(position.array, (v) => 32768 + Math.round(v * 7000)));
+    const xyz = Uint16Array.from(position.array, (v) => 32768 + Math.round(v * 7000));
+    const indices = packedIndices(g.index.array, xyz);
+    add(indices);
+    add(xyz);
     if (uv) add(Uint16Array.from(uv.array, (v) => Math.max(0, Math.min(65535, Math.round(v * 65535)))));
     add(Int8Array.from(normal.array, (v) => Math.round(v * 127)));
     add(Uint8Array.from(skinIndex.array));
@@ -75,7 +99,7 @@ export async function packCast(dir, dest, looks = roster(dir)) {
     const data = deflateRawSync(Buffer.concat(parts), { level: 9 }).toString('base64');
     files[id] = {
       count,
-      faces,
+      faces: indices.length / 3,
       joints: bones.map((b) => b.translation ?? [0, 0, 0]),
       uv: box,
       color: !!color,

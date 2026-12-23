@@ -45,19 +45,68 @@ function checkClearance(m: Athlete, clip: string, u: number) {
   expect(bottom, label).toBeGreaterThan(-0.004);
   const matrix = new Matrix4().copy(R).invert();
   const v = new Vector3();
+  const { skinIndex } = m.skin.geometry.attributes;
+  const checkHem = clip === 'Sprint' && m.userData.look >= 12;
+  const free = m.parts.WristL.getWorldPosition(new Vector3());
   let low = Infinity,
+    hemDistance = Infinity,
     inside = 0;
   for (let i = 0; i < m.skin.geometry.attributes.position.count; i++) {
     // The root tilts in a dive and rises during flight. The floor and
     // the racket both live in court space, not in the tilted skin frame.
     m.skin.getVertexPosition(i, v).applyMatrix4(m.skin.matrixWorld);
     low = Math.min(low, v.y);
+    if (checkHem && m.skin.skeleton.bones[skinIndex.getX(i)] === m.parts.Pelvis) {
+      hemDistance = Math.min(hemDistance, v.distanceTo(free));
+    }
     v.applyMatrix4(matrix);
     if (Math.abs(v.z) < 0.04 && (v.x / 0.407) ** 2 + ((v.y + 1) / 0.485) ** 2 < 1) inside++;
   }
   expect(low, label).toBeGreaterThan(-0.003);
   expect(inside, label).toBe(0);
+  if (checkHem) expect(hemDistance, label).toBeGreaterThan(0.2);
 }
+
+test.each([...looks.keys()] as number[])('look %i runs with opposite arms and a steady shuffle guard', (look) => {
+  const m = athlete(look % 6, look);
+  try {
+    for (const clip of ['Sprint', 'Retreat', 'Shuffle']) {
+      const frames = Array.from({ length: 36 }, (_, i) => {
+        const { strings, free, grip } = at(m, clip, i / 36);
+        const shoe = (side: string) => m.parts['Shoe' + side].getWorldPosition(new Vector3()).z;
+        return { free, grip, lead: shoe('L') - shoe('R'), shaft: strings.sub(grip) };
+      });
+      const range = (values: number[]) => Math.max(...values) - Math.min(...values);
+      const left = range(frames.map((f) => f.free.z));
+      const right = range(frames.map((f) => f.grip.z));
+      if (clip === 'Shuffle') {
+        // Keep both hands in front of the jersey while side-stepping.
+        expect(Math.max(left, right)).toBeLessThan(0.2);
+        expect(Math.min(...frames.map((f) => Math.min(f.grip.z, f.free.z)))).toBeGreaterThan(0.25);
+      } else {
+        // Test actual hand travel against the lead shoe, independently of
+        // which phase starts the clip and which way the player is running.
+        const mean = (key: 'grip' | 'free') => frames.reduce((s, f) => s + f[key].z, 0) / frames.length;
+        const a = mean('grip'),
+          b = mean('free');
+        const extended = frames.filter((f) => Math.abs(f.lead) > 0.27);
+        expect(extended.length, clip).toBeGreaterThan(14);
+        for (const { grip, free, lead } of extended) {
+          expect((grip.z - a) * lead, clip).toBeGreaterThan(0);
+          expect((free.z - b) * lead, clip).toBeLessThan(0);
+        }
+        expect(right, clip).toBeGreaterThan(0.2);
+        expect(left, clip).toBeGreaterThan(right);
+      }
+      for (const { shaft } of frames) {
+        expect(shaft.y, clip).toBeGreaterThan(0.24);
+        expect(shaft.angleTo(frames[0].shaft), clip).toBeLessThan(0.24);
+      }
+    }
+  } finally {
+    disposeScenes(m);
+  }
+});
 
 test.each([...looks.keys()] as number[])('look %i transfers weight, follows through, and lands', (look) => {
   const m = athlete(look % 6, look);
@@ -107,7 +156,9 @@ test.each([...looks.keys()] as number[])('look %i transfers weight, follows thro
       ['Power', 0.74],
       ['Dive', 0.27],
       ['Recover', 0.35],
+      ['Sprint', 0.25],
       ['Sprint', 0.556],
+      ['Sprint', 0.75],
     ] as const) {
       at(m, name, u);
       checkClearance(m, name, u);

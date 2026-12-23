@@ -25,6 +25,8 @@ export interface Stride {
   brake: number;
   launch: number;
   lean: number;
+  bodyLean?: number;
+  brace?: number;
   sprint: number;
   shuffle: number;
   back: number;
@@ -62,6 +64,8 @@ export function createFootwork() {
     lastSpeed: 0,
     run: 0,
     lean: 0,
+    bodyLean: 0,
+    brace: 0,
     wind: 0,
     forward: 0,
     brake: 0,
@@ -87,6 +91,7 @@ export function createFootwork() {
     f.ground.landed = false;
     if (f.t < 0 || dt < 0 || dt > 0.14 || phase !== 'live' || Math.hypot(a - f.x, b - f.z) > 2.1) {
       f.run = f.lean = f.wind = f.forward = f.brake = f.launch = f.sprint = f.back = f.shuffle = 0;
+      f.bodyLean = f.brace = 0;
       f.step = f.lastSpeed = 0;
       f.ground.index = -1;
       f.anchorX = a;
@@ -128,6 +133,10 @@ export function createFootwork() {
       if (f.run < 0.015) f.run = 0;
       f.lean += ((f.running ? x : 0) - f.lean) * ease(reversal ? 38 : 21);
       f.forward += ((f.running ? z : 0) - f.forward) * ease(reversal ? 38 : 21);
+      // The feet can reverse in one frame, but the torso and carried
+      // racket need a few frames to settle into a turn or an abrupt stop.
+      f.bodyLean += (f.lean - f.bodyLean) * ease(18);
+      f.brace += (f.brake - f.brace) * ease(24);
       f.sprint += (clamp((speed - 0.44) / 0.67, 0, 1) * drive - f.sprint) * ease(17);
       f.shuffle += (clamp((Math.abs(x) - 0.45) * 2, 0, 1) * drive - f.shuffle) * ease(18);
       f.back += (clamp((-z - 0.25) * 1.45, 0, 1) * drive - f.back) * ease(18);

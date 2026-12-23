@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
-import { LinearMipmapLinearFilter, SRGBColorSpace } from 'three';
+import { LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, Raycaster, SRGBColorSpace, Vector3 } from 'three';
 import sharp from 'sharp';
 import { athlete } from '../src/present/athletes';
 import { installCast } from '../src/present/cast';
@@ -11,6 +11,101 @@ import { readMesh } from '../tools/mesh-io.mjs';
 import { looks } from '../tools/roster.mjs';
 
 const image = (width = 2048) => ({ width }) as HTMLImageElement;
+
+// Probe the actual raised brows, their lower edge and the headgear in rest
+// space. Checking only the image dimensions misses a shifted projection.
+test.each([
+  // look, face centre, outer brow x/y, inner brow x/y, cheek y, band y
+  [12, 0, 0.298, 2.049, 0.113, 1.956, 1.909, 2.115],
+  [13, 0, 0.341, 2.288, 0.133, 2.141, 2.068, 0],
+  [14, -0.005, 0.28, 2.252, 0.121, 2.165, 2.015, 2.325],
+  [15, 0, 0.29, 2.237, 0.137, 2.142, 1.997, 0],
+  [16, 0, 0.336, 2.276, 0.172, 2.174, 0, 2.114],
+  [17, 0.041, 0.278, 2.166, 0.117, 2.056, 1.94, 2.295],
+])(
+  'look %i has ink on the brow ridges and clear skin beneath',
+  async (id, centre, tip, outer, root, inner, cheek, band) => {
+    const name = looks.get(id);
+    const { g, texture } = readMesh('TennisV8/models/' + name + '.glb');
+    const mesh = new Mesh(g, new MeshBasicMaterial());
+    const rgb = await sharp(texture).removeAlpha().raw().toBuffer();
+    const game = await sharp('src/assets/jerseys/' + id + '.png')
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    const sample = (x: number, y: number) => {
+      const ray = new Raycaster(new Vector3(centre + x, y, 2), new Vector3(0, 0, -1));
+      const uv = ray.intersectObject(mesh, false)[0].uv;
+      const i = (Math.floor(uv.y * 2048) * 2048 + Math.floor(uv.x * 2048)) * 3;
+      const texel = rgb.subarray(i, i + 3);
+      expect(game.subarray(i, i + 3)).toEqual(texel);
+      return [...texel];
+    };
+    for (const sign of id === 16 ? [1] : [-1, 1]) {
+      for (const t of [0, 0.5, 1]) {
+        const x = sign * (root + t * (tip - root));
+        const y = inner + t * (outer - inner);
+        expect.soft(sample(x, y)[0], name + ' brow ' + x).toBeLessThan(120);
+      }
+      if (cheek) {
+        // Frost's long lashes occupy the lower edge of this gap.
+        const gap = id === 14 ? 0.07 : 0.09;
+        expect.soft(sample(sign * tip, outer - gap)[0], name + ' below brow').toBeGreaterThan(170);
+        if (id === 14) expect.soft(sample(sign * tip, outer - 0.103)[0], 'lash').toBeLessThan(90);
+        expect.soft(sample(sign * 0.18, cheek - 0.045)[0], name + ' pupil').toBeLessThan(120);
+      }
+    }
+    if (band) {
+      const [r, green, b] = sample(0, band);
+      if (id === 12) expect.soft(b).toBeLessThan(55);
+      if (id === 14 || id === 16) expect.soft(b).toBeGreaterThan(r);
+      if (id === 17) expect.soft(green).toBeGreaterThan(210);
+      if (id !== 16) expect.soft(sample(0, band - 0.04)[2]).toBeLessThan(170);
+    }
+    mesh.material.dispose();
+    g.dispose();
+  },
+);
+
+test('runtime meshes have no collapsed faces or sharp noise across the cheek and brow', () => {
+  installCast(readFileSync('src/assets/cast.txt', 'utf8'));
+  const a = new Vector3(),
+    b = new Vector3(),
+    c = new Vector3();
+  for (const [look, name] of looks) {
+    const m = athlete(look % 6, look);
+    const g = m.skin.geometry;
+    const p = g.attributes.position;
+    const index = g.index.array;
+    let collapsed = 0;
+    const edges = new Map<string, Vector3>();
+    const angles: number[] = [];
+    for (let i = 0; i < index.length; i += 3) {
+      a.fromBufferAttribute(p, index[i]);
+      b.fromBufferAttribute(p, index[i + 1]);
+      c.fromBufferAttribute(p, index[i + 2]);
+      const normal = b.sub(a).cross(c.sub(a));
+      if (!normal.lengthSq()) collapsed++;
+      if (look < 12 || a.y < 1.7 || a.y > 2.32 || a.z < 0.29 || Math.abs(a.x) > 0.4) continue;
+      for (let j = 0; j < 3; j++) {
+        const u = index[i + j],
+          v = index[i + ((j + 1) % 3)];
+        const edge = Math.min(u, v) + '/' + Math.max(u, v);
+        const other = edges.get(edge);
+        if (other) angles.push(normal.angleTo(other));
+        else edges.set(edge, normal.clone());
+      }
+    }
+    expect(collapsed, name).toBe(0);
+    if (look >= 12) {
+      expect(angles.length).toBeGreaterThan(300);
+      angles.sort((a, b) => a - b);
+      const p90 = (angles[Math.floor(angles.length * 0.9)] * 180) / Math.PI;
+      expect(p90, name).toBeLessThan(22);
+    }
+    disposeScenes(m);
+  }
+});
 
 test('all active skins keep the local UVs and a separate true-colour map', async () => {
   const thumb = image();

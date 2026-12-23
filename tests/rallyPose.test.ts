@@ -33,6 +33,44 @@ function setup(look: number, side: number) {
   return { m, game, frame, tick };
 }
 
+test('lateral chases blend from a side-step to a running arm swing as the body turns', () => {
+  for (const side of [0, 1]) {
+    const { game, m, frame } = setup(14, side);
+    game.phase = 'live';
+    game.ball = { x: 0, h: 1, z: 0, to: 1 - side, tx: 0, tz: 0 };
+    const localZ = (key: string) => m.worldToLocal(m.parts[key].getWorldPosition(new Vector3())).z;
+    const travel = (speed: number) => {
+      game.time += 1;
+      const samples: number[] = [];
+      for (let i = 0; i < 60; i++) {
+        game.time += 1 / 60;
+        game[side ? 'ai' : 'x'] = ((i - 30) * speed) / 60;
+        frame();
+        if (i > 15) samples.push(localZ('WristR'));
+      }
+      return Math.max(...samples) - Math.min(...samples);
+    };
+    expect(travel(2)).toBeLessThan(0.16);
+    expect(travel(7)).toBeGreaterThan(0.2);
+    expect(travel(-7)).toBeGreaterThan(0.2);
+    // Reverse at full speed and stop. Neither transition should whip the
+    // racket head a court unit across the player's body in a single frame.
+    game.time += 1;
+    let last: Vector3,
+      sweep = 0;
+    for (let i = 0; i < 75; i++) {
+      game.time += 1 / 60;
+      game[side ? 'ai' : 'x'] = (Math.max(0, 32 - Math.abs(i - 32)) * 7) / 60;
+      frame();
+      const p = centre(m);
+      if (last) sweep = Math.max(sweep, p.distanceTo(last));
+      last = p;
+    }
+    expect(sweep).toBeLessThan(0.7);
+    disposeScenes(m);
+  }
+});
+
 test('all playable looks hold the ball clear of the face, connect and land from either end', () => {
   for (const look of [...looks.keys()] as number[])
     for (const side of [0, 1]) {

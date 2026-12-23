@@ -44,7 +44,7 @@ const armSpan = 0.86,
 // Work in shoulder space. The elbow pole is behind and outside the jersey.
 // Keeping the forearm and racket as absolute directions avoids compounding wrist
 // twists when the arm swings through the midline on a backhand.
-function paw(m: Athlete, side: Side, x: number, y: number, z: number) {
+function paw(m: Athlete, side: Side, x: number, y: number, z: number, flare = 0.75) {
   const p = m.parts,
     upper = p['Arm' + side],
     fore = p['Elbow' + side],
@@ -62,7 +62,7 @@ function paw(m: Athlete, side: Side, x: number, y: number, z: number) {
   const d = hand.length();
   const pivot = (d * d + a * a - b * b) / (2 * d);
   ay.copy(hand).normalize();
-  bend.set(sign * 0.75, -0.69, -1);
+  bend.set(sign * flare, -0.69, -1);
   bend.addScaledVector(ay, -ay.dot(bend)).normalize();
   elbow
     .copy(ay)
@@ -283,6 +283,8 @@ const flair = [1.11, 1.05, 0.86, 1.08, 1, 0.95];
 const spring = [0.92, 0.8, 1.1, 1.43, 1, 0.65];
 const tilt = [-0.08, 0.07, 0.095, -0.104, 0.11, -0.035];
 const lag = [0.95, 0.7, 1.14, 1.45, 0.79, 0.64];
+// Extra half-width beyond the standard 0.40 waist at each human kit's hem.
+const hem = [0, 0.07, 0.21, 0.14, 0, 0.09];
 
 export function pose(
   m: Athlete,
@@ -293,6 +295,7 @@ export function pose(
   stroke = 'Drive',
   step = t * PI * 3.125,
   lateral = 0,
+  forward = 1,
 ) {
   const p = m.parts,
     id = m.userData.number,
@@ -333,7 +336,10 @@ export function pose(
   const torso = uncoil(0.261, 0.616),
     shoulders = uncoil(0.345, 0.704);
   const lead = 0.54 * torso + 0.46 * shoulders;
-  const twist = lead + 0.15 * wave + 0.04 * breath;
+  // Positive step sine brings the LEFT shoe forward. Turn the right
+  // shoulder into that stride, reversing the pair when backpedalling.
+  const counter = 0.12 * wave * forward + 0.04 * breath;
+  const twist = lead + counter;
   const dip =
     wind * (overhead ? 0.118 : lob ? 0.117 : net ? 0.097 : 0.081) +
     strike * (overhead ? -0.039 : net ? 0.074 : slice || lob ? 0.071 : 0.034) +
@@ -366,13 +372,13 @@ export function pose(
     0.206 * extension;
   p.Spine.rotation.set(
     lean,
-    0.54 * (torso + 0.15 * wave + 0.04 * breath),
+    0.54 * (torso + counter),
     bank * 0.61 - 0.095 * lateral * pace + 0.022 * breath,
     'YXZ',
   );
   p.Chest.rotation.set(
     0.045 * stance + 0.046 * pace - 0.128 * guide - 0.106 * extension + 0.091 * follow,
-    0.46 * (shoulders + 0.15 * wave + 0.04 * breath),
+    0.46 * (shoulders + counter),
     bank * 0.39 + 0.014 * breath,
     'YXZ',
   );
@@ -434,25 +440,44 @@ export function pose(
     return;
   }
   const key = strokeKey(stroke, h);
+  // The free arm sweeps back to the hip, then up and inward. Carry the
+  // heavier racket on a shorter arc. Hands trail the shoulder turn and
+  // return to a high, quiet guard as travel becomes lateral. Blend the
+  // targets before solving either elbow so wind-up can take over smoothly.
+  const pump = sin(step - 0.09) * (forward < 0 ? 0.6 * forward : forward),
+    rise = pump * pump,
+    guard = 1 - Math.abs(forward),
+    balance = lateral * (0.105 - 0.045 * sin(step)),
+    clearance = isHuman(m.userData.look) ? hem[id] : 0,
+    flare = mix(0.75, 0.39 + clearance, pace);
   paw(
     m,
     'R',
-    key[1] - 0.225 * pace,
-    key[2] + 0.035 * breath + 0.13 * wave,
-    key[3] - 0.318 * wave - 0.179 * pace,
+    mix(key[1], -0.185 + 0.095 * pump - 0.25 * clearance, pace),
+    mix(key[2], -0.195 + 0.16 * pump + 0.04 * rise - balance, pace) + 0.035 * breath,
+    mix(key[3], 0.52 + 0.105 * pump + 0.045 * guard, pace),
+    flare,
   );
   // Flex toward the strings, release through contact, then decelerate on
   // the opposite side. The racket socket compensates for local wrist roll.
   p.WristR.rotation.x += 0.156 * wind - 0.129 * strike - 0.198 * follow;
   p.WristR.rotation.y += sign * (0.149 * wind - 0.241 * follow);
   p.WristR.rotation.z += 0.116 * coil;
-  face(m, key[4] - 0.26 * pace, key[5] + 0.042 * breath - 0.073 * pace, key[6] - 0.182 * wave, key[7]);
+  const ahead = Math.max(0, forward);
+  face(
+    m,
+    mix(key[4], -0.67 - 0.04 * ahead, pace),
+    mix(key[5], 0.74 - 0.055 * ahead - 0.045 * pump, pace) + 0.042 * breath,
+    mix(key[6], 0.34 - 0.16 * ahead - 0.075 * pump, pace),
+    key[7],
+  );
   paw(
     m,
     'L',
-    key[8] + 0.417 * pace,
-    key[9] - 0.048 * breath - 0.149 * pace,
-    key[10] + 0.31 * wave - 0.215 * pace,
+    mix(key[8], 0.22 + 0.14 * pump - 0.105 * rise + clearance * smooth(0.55 + pump), pace),
+    mix(key[9], -0.21 - 0.28 * pump + 0.04 * rise + balance, pace) - 0.048 * breath,
+    mix(key[10], 0.445 - 0.185 * pump - 0.04 * rise + 0.085 * guard, pace),
+    flare,
   );
   p.WristL.rotation.x += 0.23 * guide - 0.123 * follow;
   p.WristL.rotation.z -= 0.211 * guide;
@@ -500,29 +525,50 @@ export function splitStep(m: Athlete, u: number) {
     p['Shoe' + k].rotation.x += 0.176 * hop - 0.53 * bend;
   }
 }
+
+const strideWeight = (hit: number) => (1 - sin(hit * PI)) ** 2;
+const strideTurn = (lean: number, sprint: number, stride: number) => lean * (0.11 + 0.67 * sprint) * stride;
+
+// A sideline chase starts as a shuffle but becomes a forward run as
+// the player turns. Project travel onto the same facing the feet will use.
+export function stridePose(
+  m: Athlete,
+  t: number,
+  c: Stride,
+  front: boolean,
+  run: number,
+  hit: number,
+  stroke: string,
+) {
+  const sign = front ? 1 : -1;
+  const lateral = (c.bodyLean ?? c.lean) * sign;
+  const yaw = m.rotation.y + strideTurn(lateral, c.sprint, Math.min(1, run) * strideWeight(hit));
+  const forward = c.lean * sin(yaw) + sign * c.forward * cos(yaw);
+  pose(m, t, run, hit, true, stroke, c.step, lateral, forward);
+}
+
 export function courtStride(m: Athlete, c: Stride, side: boolean | number, run: number, hit: number) {
   const p = m.parts,
     ground = c.ground;
-  const weight = (1 - sin(hit * PI)) ** 2;
+  const weight = strideWeight(hit);
   const stride = Math.min(1, run) * weight,
+    brace = (c.brace ?? c.brake) * weight,
     stop = c.brake * weight;
   if (stride < 0.005 && stop < 0.005) {
     if (ground) ground.index = -1;
     return;
   }
   const sign = side ? 1 : -1,
-    left = c.lean * sign,
+    left = (c.bodyLean ?? c.lean) * sign,
     rush = c.sprint,
-    shuffle = c.shuffle,
     back = c.back;
-  const turn = left * (0.11 + 0.67 * rush) * stride;
+  const turn = strideTurn(left, rush, stride);
   m.rotation.y += turn;
-  p.Spine.rotation.x += stride * (0.11 * rush + 0.16 * c.launch - 0.33 * back) - 0.29 * stop;
-  p.Spine.rotation.z -= left * (0.19 * stride + 0.24 * stop);
+  p.Spine.rotation.x += stride * (0.11 * rush + 0.16 * c.launch - 0.33 * back) - 0.29 * brace;
+  p.Spine.rotation.z -= left * (0.19 * stride + 0.24 * brace);
   p.Head.rotation.x -= 0.08 * stride * (rush - 1.7 * back);
   p.Head.rotation.y -= 0.83 * turn;
   p.Tail.rotation.y += left * (0.37 * stride + 0.49 * stop);
-  p.Chest.rotation.y += sin(c.step) * stride * (0.13 - 0.28 * shuffle);
 
   // Turn court travel into local directions with the actual yaw (including
   // facing the opponent), so fore/aft, lateral and diagonal use one solver.
@@ -610,7 +656,7 @@ export function courtStride(m: Athlete, c: Stride, side: boolean | number, run: 
       const rotation = 2 * Math.acos(Math.min(1, Math.abs(boot.quaternion.w)));
       if (rotation > 0.67) boot.quaternion.slerp(neutral, (1 - 0.67 / rotation) * smooth(air / 0.24));
     }
-    p['Arm' + k].rotation.z += j * (0.12 * shuffle * stride + 0.32 * stop);
+    p['Arm' + k].rotation.z += j * 0.32 * brace;
   }
   const flight = smooth((Math.abs(phase) - stance) / (0.5 - stance));
   m.position.y += size * (0.11 + 0.105 * rush) * flight * stride;
@@ -982,26 +1028,25 @@ export function sampleAthlete(m: Athlete, name: string, u: number, sec: number) 
 
   m.position.set(0, 0, 0);
   m.rotation.set(0, 0, 0);
-  pose(m, t, run, hit, true, name, step, +side);
+  const gait: Stride | undefined = loop || stop ? {
+    step,
+    brake: stop ? sin(PI * u) ** 2 : 0,
+    launch: 0,
+    lean: +side,
+    sprint: stop ? run : +dash,
+    shuffle: +side,
+    back: +back,
+    forward: side ? 0 : back ? -1 : 1,
+  } : undefined;
+  if (gait) stridePose(m, t, gait, true, run, hit, name);
+  else pose(m, t, run, hit, true, name, step);
   if (name === 'Portrait' || name === 'Heads') portrait(m, name === 'Heads', t);
   if (name === 'Victory' || name === 'Defeat') {
     emotion(m, name === 'Victory', u * 0.9);
     return;
   }
   if (name === 'Ready' || name === 'SplitStep' || loop || stop) prepare(m, false, run, hit);
-  if (loop || stop) {
-    const gait: Stride = {
-      step,
-      brake: stop ? sin(PI * u) ** 2 : 0,
-      launch: 0,
-      lean: +side,
-      sprint: stop ? run : +dash,
-      shuffle: +side,
-      back: +back,
-      forward: side ? 0 : back ? -1 : 1,
-    };
-    courtStride(m, gait, true, run, hit);
-  }
+  if (gait) courtStride(m, gait, true, run, hit);
   const p = m.parts;
   if (name === 'Serve' || name === 'Smash')
     jumpPose(m, name, (u - 0.5) * (name === 'Serve' ? (u < 0.5 ? 1.12 : 0.7) : u < 0.5 ? 0.48 : 0.72));
