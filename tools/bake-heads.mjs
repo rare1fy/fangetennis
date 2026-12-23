@@ -7,6 +7,7 @@ import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { pad, raster } from "./kit-uv.mjs";
 import sharp from "sharp";
 import { readMesh } from "./mesh-io.mjs";
 import { refineJersey } from "./refine-jerseys.mjs";
@@ -361,40 +362,6 @@ function material(name, x, y, z, r, g, b) {
   }
 }
 
-// Extend island borders with the nearest covered texel. A full bleed
-// protects the tiny lobby avatars and distant players at low mip levels.
-function pad(covered, pixels) {
-  const d = dimension;
-  const costs = new Uint16Array(d * d);
-  costs.fill(65535);
-  function visit(i, j, weight) {
-    const cost = costs[j] + weight;
-    if (cost >= costs[i]) return;
-    costs[i] = cost;
-    pixels[i * 3] = pixels[j * 3];
-    pixels[i * 3 + 1] = pixels[j * 3 + 1];
-    pixels[i * 3 + 2] = pixels[j * 3 + 2];
-  }
-  for (let i = 0; i < costs.length; i++) {
-    if (covered[i]) {
-      costs[i] = 0;
-      continue;
-    }
-    if (i % d > 0) visit(i, i - 1, 3);
-    if (i < d) continue;
-    visit(i, i - d, 3);
-    if (i % d > 0) visit(i, i - d - 1, 4);
-    if (i % d < d - 1) visit(i, i - d + 1, 4);
-  }
-  for (let i = costs.length - 1; i >= 0; i--) {
-    if (covered[i]) continue;
-    if (i % d < d - 1) visit(i, i + 1, 3);
-    if (i >= costs.length - d) continue;
-    visit(i, i + d, 3);
-    if (i % d > 0) visit(i, i + d - 1, 4);
-    if (i % d < d - 1) visit(i, i + d + 1, 4);
-  }
-}
 async function decode(file) {
   const { data, info } = await sharp(file)
     .removeAlpha()
@@ -429,65 +396,40 @@ async function bake(name, source, body, out) {
     ];
   });
   let total = 0;
-  for (let j = 0; j < g.index.count; j += 3) {
-    const a = pts[g.index.array[j]],
-      b = pts[g.index.array[j + 1]],
-      c = pts[g.index.array[j + 2]];
-    const u = b[0] - a[0],
-      v = b[1] - a[1],
-      w = c[0] - a[0],
-      f = c[1] - a[1],
-      det = u * f - v * w;
-    if (Math.abs(det) < 1e-8) continue;
-    const maxX = Math.min(dimension - 1, Math.floor(Math.max(a[0], b[0], c[0])));
-    const maxY = Math.min(dimension - 1, Math.floor(Math.max(a[1], b[1], c[1])));
-    const minX = Math.max(0, Math.ceil(Math.min(a[0], b[0], c[0])));
-    for (let y = Math.max(0, Math.ceil(Math.min(a[1], b[1], c[1]))); y <= maxY; y++)
-      for (let x = minX; x <= maxX; x++) {
-        const dx = x - a[0],
-          dy = y - a[1],
-          i = (dx * f - dy * w) / det,
-          k = (dy * u - dx * v) / det;
-        if (i < -0.00001 || k < -0.00001 || i + k > 1.00001) continue;
-        const idx = y * dimension + x;
-        covered[idx] = 1;
-        const interp = (h) => a[h] + i * (b[h] - a[h]) + k * (c[h] - a[h]);
-        const t = 3 * idx;
-        if (interp(5) < 0.5) {
-          const cloth = refineJersey(
-            name,
-            interp(2),
-            interp(3),
-            interp(4),
-            pixels[t],
-            pixels[t + 1],
-            pixels[t + 2],
-          );
-          if (cloth) for (let l = 0; l < 3; l++) pixels[t + l] = Math.round(cloth[l]);
-          continue;
-        }
-        const rgb = material(
-          name,
-          interp(2),
-          interp(3),
-          interp(4),
-          src[t],
-          src[t + 1],
-          src[t + 2],
-        );
-        // A subtle vertical bounce tint distinguishes the overlapping locks
-        // without painting specular highlights or hard directional shadows.
-        const rise = smooth(interp(6), -0.61, 0.93);
-        const tintAmount =
-          (rise - 0.36) * smooth(interp(3), 1.86, 2.32) * smooth(Math.max(...rgb), 44, 96);
-        rgb[0] += 21 * tintAmount;
-        rgb[1] += 16 * tintAmount;
-        rgb[2] += 16 * tintAmount;
-        for (let l = 0; l < 3; l++)
-          pixels[t + l] = Math.max(0, Math.min(255, Math.round(rgb[l])));
-        total++;
-      }
-  }
+  raster(g, pts, covered, (t, interp) => {
+    if (interp(5) < 0.5) {
+      const cloth = refineJersey(
+        name,
+        interp(2),
+        interp(3),
+        interp(4),
+        pixels[t],
+        pixels[t + 1],
+        pixels[t + 2],
+      );
+      if (cloth) for (let l = 0; l < 3; l++) pixels[t + l] = Math.round(cloth[l]);
+      return;
+    }
+    const rgb = material(
+      name,
+      interp(2),
+      interp(3),
+      interp(4),
+      src[t],
+      src[t + 1],
+      src[t + 2],
+    );
+    // A subtle vertical bounce tint distinguishes the overlapping locks
+    // without painting specular highlights or hard directional shadows.
+    const rise = smooth(interp(6), -0.61, 0.93);
+    const tintAmount =
+      (rise - 0.36) * smooth(interp(3), 1.86, 2.32) * smooth(Math.max(...rgb), 44, 96);
+    rgb[0] += 21 * tintAmount;
+    rgb[1] += 16 * tintAmount;
+    rgb[2] += 16 * tintAmount;
+    for (let l = 0; l < 3; l++) pixels[t + l] = Math.max(0, Math.min(255, Math.round(rgb[l])));
+    total++;
+  });
   if (total < 500000) throw Error("Incomplete head UVs: " + name);
   pad(covered, pixels);
   await sharp(pixels, {

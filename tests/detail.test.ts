@@ -67,6 +67,84 @@ test.each([
   },
 );
 
+test('human knees have continuous, coloured skin and no long faces from shoe to shorts', () => {
+  for (const [id, name] of looks) {
+    if (id < 12) continue;
+    const { g, bones } = readMesh('TennisV8/models/' + name + '.glb');
+    const { position: p, skinWeight, skinIndex, color } = g.attributes;
+    const vertex = new Map<string, number>();
+    const leg = new Set<number>();
+    const edges = new Map<number, number>();
+    // UV seams use multiple copies of the same spatial vertex.
+    const weld = Array.from({ length: p.count }, (_, i) => {
+      const key = [p.getX(i), p.getY(i), p.getZ(i)].join('/');
+      if (!vertex.has(key)) vertex.set(key, i);
+      let weight = 0;
+      for (let k = 0; k < 4; k++) {
+        const joint = bones[skinIndex.getComponent(i, k)].name;
+        if (/^(Shoe|Knee|Hip)/.test(joint)) weight += skinWeight.getComponent(i, k);
+      }
+      if (weight > 0.7) leg.add(i);
+      return vertex.get(key);
+    });
+    let longest = 0;
+    let dark = 0;
+    for (const i of leg) {
+      if (color && color.getX(i) + color.getY(i) + color.getZ(i) === 0) dark++;
+    }
+    for (let i = 0; i < g.index.count; i += 3) {
+      const tri = [g.index.getX(i), g.index.getX(i + 1), g.index.getX(i + 2)];
+      if (tri.every((j) => p.getY(j) > 0.69)) continue;
+      for (let k = 0; k < 3; k++) {
+        const a = weld[tri[k]],
+          b = weld[tri[(k + 1) % 3]];
+        if (p.getY(a) > 0.69 && p.getY(b) > 0.69) continue;
+        const edge = Math.min(a, b) * p.count + Math.max(a, b);
+        edges.set(edge, (edges.get(edge) ?? 0) + 1);
+      }
+      if (tri.every((j) => leg.has(j))) {
+        const ys = tri.map((j) => p.getY(j));
+        const top = Math.max(...ys),
+          bottom = Math.min(...ys);
+        if (top > 0.435 && bottom < 0.573) longest = Math.max(longest, top - bottom);
+      }
+    }
+    expect(leg.size, name).toBeGreaterThan(1000);
+    expect(dark, name).toBe(0);
+    expect(
+      [...edges.values()].filter((n) => n !== 2),
+      name,
+    ).toHaveLength(0);
+    expect(longest, name).toBeLessThan(0.119);
+  }
+});
+
+test('both Ember boot collars sit below the calf and follow the shoe bone', async () => {
+  const { g, bones, texture } = readMesh('TennisV8/models/EmberHuman.glb');
+  const { position, uv, skinIndex, skinWeight } = g.attributes;
+  const rgb = await sharp(texture).removeAlpha().raw().toBuffer();
+  for (const side of ['L', 'R']) {
+    let top = 0,
+      weight = 0,
+      count = 0;
+    for (let i = 0; i < position.count; i++) {
+      const y = position.getY(i);
+      if (y < 0.29 || y > 0.575 || position.getX(i) > 0 !== (side === 'L')) continue;
+      const at = 3 * (Math.floor(uv.getY(i) * 2048) * 2048 + Math.floor(uv.getX(i) * 2048));
+      if (rgb[at] < 150 || rgb[at + 1] > 76) continue;
+      top = Math.max(top, y);
+      count++;
+      for (let k = 0; k < 4; k++) {
+        if (bones[skinIndex.getComponent(i, k)].name === 'Shoe' + side)
+          weight += skinWeight.getComponent(i, k);
+      }
+    }
+    expect(count, side).toBeGreaterThan(80);
+    expect(top, side).toBeLessThan(0.38);
+    expect(weight / count, side).toBeGreaterThan(0.9);
+  }
+});
+
 test('runtime meshes have no collapsed faces or sharp noise across the cheek and brow', () => {
   installCast(readFileSync('src/assets/cast.txt', 'utf8'));
   const a = new Vector3(),

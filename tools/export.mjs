@@ -1,5 +1,6 @@
 import { polishNormals } from './kit-normals.mjs';
 import { fitNeutralStance } from './bind-stance.mjs';
+import { fitLegs } from './fit-legs.mjs';
 import { readMesh, embedTexture } from './mesh-io.mjs';
 import { bindAnimal, paintAnimal } from './bind-animal.mjs';
 import { packCast, looks } from './pack-cast.mjs';
@@ -141,6 +142,10 @@ for (const [look, name] of looks.entries()) {
   }
   const { g, bones, body } = source;
   polishNormals(g, body);
+  if (look >= 12 && !body.legVersion) {
+    await fitLegs(source, name.slice(0, -5));
+    polishNormals(g, body);
+  }
   const provenance = source.provenance;
   if (look < 6 && !provenance)
     throw Error('Use --source with the generated Hunyuan meshes and the matching orthographic views');

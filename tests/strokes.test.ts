@@ -67,6 +67,43 @@ function checkClearance(m: Athlete, clip: string, u: number) {
   if (checkHem) expect(hemDistance, label).toBeGreaterThan(0.2);
 }
 
+test('human shins stay over the shoe collar at rest and settle into a light ready stance', () => {
+  const point = (m: Athlete, part: string) => m.parts[part].getWorldPosition(new Vector3());
+  const degrees = 180 / Math.PI;
+  for (const look of [...looks.keys()].filter((id) => id >= 12)) {
+    const m = athlete(look % 6, look);
+    for (const ready of [false, true]) {
+      for (let frame = 0; frame < 24; frame++) {
+        const t = (frame / 24) * (2 * Math.PI / 3.2);
+        if (ready) sampleAthlete(m, 'Ready', frame / 24, t);
+        else {
+          pose(m, t);
+          groundFeet(m);
+        }
+        m.updateMatrixWorld(true);
+        const label = [look, ready ? 'Ready' : 'Standard', frame].join('/');
+        const spread = point(m, 'ShoeL').x - point(m, 'ShoeR').x;
+        expect(spread, label).toBeGreaterThan(ready ? 0.55 : 0.47);
+        expect(spread, label).toBeLessThan(ready ? 0.73 : 0.59);
+        for (const side of ['L', 'R']) {
+          const hip = point(m, 'Hip' + side),
+            knee = point(m, 'Knee' + side),
+            ankle = point(m, 'Shoe' + side);
+          const shin = ankle.clone().sub(knee);
+          const bend = knee.sub(hip).angleTo(shin) * degrees;
+          expect(bend, label).toBeGreaterThan(ready ? 20 : 8);
+          expect(bend, label).toBeLessThan(ready ? 28 : 14);
+          expect(-shin.z, label).toBeLessThan(ready ? 0.068 : 0.035);
+          const shoe = m.parts['Shoe' + side];
+          const up = new Vector3(0, 1, 0).transformDirection(shoe.matrixWorld);
+          expect(up.y, label).toBeGreaterThan(0.9999);
+        }
+      }
+    }
+    disposeScenes(m);
+  }
+});
+
 test.each([...looks.keys()] as number[])('look %i runs with opposite arms and a steady shuffle guard', (look) => {
   const m = athlete(look % 6, look);
   try {

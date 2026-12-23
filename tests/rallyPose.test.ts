@@ -33,6 +33,36 @@ function setup(look: number, side: number) {
   return { m, game, frame, tick };
 }
 
+test('both human receivers use the same light crouch in live play as in the model room', () => {
+  for (const side of [0, 1]) {
+    const { game, m, frame } = setup(12, side);
+    game.phase = 'live';
+    game.ball = { x: 0, h: 1, z: 0, to: side, tx: 0, tz: 0 };
+    for (let i = 0; i < 60; i++) {
+      game.time += 1 / 30;
+      expect(frame().action).toBe('Ready');
+      for (const knee of [m.parts.KneeL, m.parts.KneeR]) {
+        const degrees = (knee.rotation.x * 180) / Math.PI;
+        expect(degrees).toBeGreaterThan(20);
+        expect(degrees).toBeLessThan(28);
+      }
+    }
+    // Brake after a lateral chase. Returning to the lighter stance must
+    // not snap either knee on the frame the footwork solver disengages.
+    let last: number[] | undefined;
+    for (let i = 0; i < 70; i++) {
+      game.time += 1 / 60;
+      game[side ? 'ai' : 'x'] = Math.min(28, i) * 0.1;
+      frame();
+      if (i < 43) continue;
+      const angles = [m.parts.KneeL.rotation.x, m.parts.KneeR.rotation.x];
+      if (last) expect(Math.max(...angles.map((v, k) => Math.abs(v - last[k])))).toBeLessThan(0.075);
+      last = angles;
+    }
+    disposeScenes(m);
+  }
+});
+
 test('lateral chases blend from a side-step to a running arm swing as the body turns', () => {
   for (const side of [0, 1]) {
     const { game, m, frame } = setup(14, side);

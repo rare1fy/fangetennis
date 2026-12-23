@@ -394,6 +394,10 @@ export function pose(
   const bounce = cos(step * 2 - 0.66) * pace;
   const trail = lag[id] * (0.105 * bounce - 0.24 * wind + 0.13 * strike + 0.12 * follow + 0.036 * breath);
   const wag = sin(6.4 * t + id) * 0.21 * (1 - pace) + 0.35 * wave;
+  // A short shin seen between shorts and high tops reads as a fold if
+  // the idle pose uses the same deep bend as an approaching groundstroke.
+  // Keep the relaxed ankle under the hip, releasing it on wind-up or travel.
+  const relaxed = isHuman(m.userData.look) ? (1 - beat) * (1 - smooth(run / 0.65)) : 0;
   p.Tail.rotation.set(0.075 * breath - 0.12 * pace + 0.55 * trail, -0.46 * lead + wag, -0.15 * wave);
   p.TailMid.rotation.set(trail, 0.68 * wag - 0.17 * coil, 0.12 * trail);
   p.TailTip.rotation.set(0.87 * trail - 0.05 * breath, 0.51 * wag + 0.19 * coil, 0.12 * wave);
@@ -417,13 +421,19 @@ export function pose(
     const frontStep = net ? 0.249 : overhead ? 0.149 : 0.105;
     const z = front ? frontStep * stride : -0.097 * stride - (overhead ? 0.222 : 0.065) * trailing;
     const x =
-      j * (0.066 + 0.076 * stance + (net ? 0.059 : 0.022) * beat - 0.059 * extension) -
+      j * (0.066 + (0.076 - 0.062 * relaxed) * stance + (net ? 0.059 : 0.022) * beat - 0.059 * extension) -
       p.Pelvis.position.x / legScale;
     const lift =
       (front ? 0.044 * envelope(h, 0.097, 0.211, 0.229, 0.33) : 0.043 * roll + 0.095 * rise) +
       0.105 * Math.max(0, j * cos(step)) * pace;
     const targetZ = z - p.Pelvis.position.z / legScale + 0.156 * swing;
-    const drop = 0.589 - 0.043 * stance - dip - lift - 0.009 * breath;
+    let drop = 0.589 - 0.043 * stance - dip - lift - 0.009 * breath;
+    if (relaxed) {
+      // Solve for reach, not height: lateral weight shifts should not
+      // repeatedly buckle one knee and lock the opposite one straight.
+      const reach = legSpan - 0.005 - 0.001 * breath;
+      drop = mix(drop, Math.sqrt(Math.max(0.079, reach * reach - x * x - targetZ * targetZ)), relaxed);
+    }
     ankle(
       m,
       k,
@@ -493,6 +503,19 @@ export function prepare(m: Athlete, front: boolean, run: number, hit: number) {
   p.Racket.rotation.y += ready * (front ? 0.13 : -0.17);
   for (const k of sides) {
     const j = k === 'R' ? -1 : 1;
+    if (isHuman(m.userData.look)) {
+      const hip = p['Hip' + k],
+        knee = p['Knee' + k],
+        shoe = p['Shoe' + k];
+      // Retain the original sole orientation in pelvis space while
+      // opening the stance. Euler subtraction tips the boot on its edge.
+      q.copy(hip.quaternion).multiply(knee.quaternion).multiply(shoe.quaternion);
+      hip.rotation.x -= 0.103 * ready;
+      hip.rotation.z += 0.092 * j * ready;
+      knee.rotation.x += 0.206 * ready;
+      shoe.quaternion.copy(hip.quaternion).multiply(knee.quaternion).invert().multiply(q);
+      continue;
+    }
     p['Hip' + k].rotation.x -= 0.081 * ready;
     p['Hip' + k].rotation.z += 0.12 * j * ready;
     p['Knee' + k].rotation.x += 0.16 * ready;
@@ -648,6 +671,14 @@ export function courtStride(m: Athlete, c: Stride, side: boolean | number, run: 
     const tip = human
       ? lift * (0.15 + 0.06 * rush - 1.03 * z - 0.08 * sideways)
       : lift * (0.46 + 0.2 * rush + Math.sign(r) * 0.31 * sin(air * PI));
+    // Ease back to the resting leg only below the foot-lock threshold.
+    // Otherwise the final braking frame pops from a wide step to guard.
+    const settle = human ? 1 - smooth((stride + stop) / 0.2) : 0;
+    if (settle) {
+      oldHip.copy(hip.quaternion);
+      oldKnee.copy(p['Knee' + k].quaternion);
+      oldShoe.copy(p['Shoe' + k].quaternion);
+    }
     ankle(m, k, x, Math.min(limit, drop), z, tip, toe, true);
     if (human) {
       // Preserve planted soles. During flight, the boot follows the shin
@@ -655,6 +686,11 @@ export function courtStride(m: Athlete, c: Stride, side: boolean | number, run: 
       const boot = p['Shoe' + k];
       const rotation = 2 * Math.acos(Math.min(1, Math.abs(boot.quaternion.w)));
       if (rotation > 0.67) boot.quaternion.slerp(neutral, (1 - 0.67 / rotation) * smooth(air / 0.24));
+      if (settle) {
+        hip.quaternion.slerp(oldHip, settle);
+        p['Knee' + k].quaternion.slerp(oldKnee, settle);
+        boot.quaternion.slerp(oldShoe, settle);
+      }
     }
     p['Arm' + k].rotation.z += j * 0.32 * brace;
   }
