@@ -487,6 +487,66 @@ describe('Canvas game screens without a document', () => {
     expect(game.mode).toBe('home');
   });
 
+  it('separates ranked matchmaking and cloud saves from private room invitations', () => {
+    const { game, tap, text, actions, frame } = harness();
+    game.reset('lan');
+    game.lan = { status: 'menu' };
+    frame();
+    for (const [x, action] of [[154, 'leaderboard'], [744, 'cloud'], [450, 'match']] as const) {
+      tap(x, 548);
+      expect(actions[actions.length - 1][0]).toBe(action);
+    }
+    game.lan = { status: 'waiting', ranked: true };
+    frame();
+    expect(text).toContain('正在匹配');
+    expect(text).not.toContain('复制邀请链接');
+    expect(text).not.toContain('已加入房间');
+    tap(450, 1470);
+    expect(actions[actions.length - 1][0]).toBe('lan');
+    expect(text).toContain('＋ 创建房间');
+  });
+
+  it('paginates all twenty league entries without changing the server board or losing the player rank', () => {
+    const { game, tap, text, actions, frame } = harness();
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      rank: i + 1, uid: String(910001 + i), id: i % 6, score: 1130 - i, wins: 20 - i, losses: i,
+    }));
+    const board = { season: 8, endsAt: Date.now() + 290000, me: rows[17], rows };
+    game.reset('lan');
+    game.lan = { status: 'leaderboard', board };
+    frame();
+    expect(text).toContain('第 18 名');
+    expect(text).toContain('#910001');
+    expect(text).not.toContain('#910006');
+    // The modal consumes empty taps but disabled controls must not fire.
+    const initial = actions.length;
+    tap(185, 1470);
+    expect(actions).toHaveLength(initial);
+    expect(text).toContain('1 / 4');
+    for (let i = 2; i <= 4; i++) {
+      tap(716, 1470);
+      expect(text).toContain(i + ' / 4');
+      expect(text).toContain('#' + (910000 + i * 5));
+    }
+    const last = actions.length;
+    tap(716, 1470);
+    expect(actions).toHaveLength(last);
+    expect(text).toContain('4 / 4');
+    tap(185, 1470);
+    expect(text).toContain('3 / 4');
+    tap(797, 80);
+    expect(actions[actions.length - 1][0]).toBe('leaderboard');
+    expect(board.rows).toHaveLength(20);
+    game.lan.board = { ...board, rows: [], me: { ...board.me, rank: 0 } };
+    frame();
+    expect(text).toContain('未上榜');
+    expect(text).toContain('本赛季还没有排名');
+    tap(450, 1305);
+    expect(actions[actions.length - 1][0]).toBe('match');
+    tap(81, 80);
+    expect(actions[actions.length - 1][0]).toBe('lan');
+  });
+
   it('prefills a public room invitation, reports a closed room and allows retry', () => {
     const { game, tap, text, key, actions, frame } = harness();
     game.reset('lan');

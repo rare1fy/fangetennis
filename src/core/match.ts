@@ -15,8 +15,22 @@ import {
   diveBase,
 } from './data';
 
+import {
+  circuitKey,
+  progressFrom,
+  feedDrill,
+  settleFeed,
+  settleCircuit,
+  circuitConfig,
+  hasVenue,
+  hues,
+  mastery,
+  type Activity,
+} from './circuit';
+import { soloRank, settleSolo, rollSoloSeason } from './progress';
 import * as catalog from './data';
 import { fire } from './shot';
+import { feedLesson, gradeLesson, lessons, missHint, lengths } from './coach';
 import { advance, contactZone } from './movement';
 import { tempo, ultimateDelta } from './tempo';
 import type {
@@ -57,6 +71,134 @@ export class Match {
   readonly palette = catalog.palette;
   readonly fxColors = catalog.fxColors;
   training = -1;
+  circuit = progressFrom();
+  activity: Activity = 'solo';
+  activitySlot = 0;
+  rallyGoals = { wings: 0, press: 0, lob: 0, perfect: 0 };
+  feedHistory: boolean[] = [];
+  activityDay = 0;
+  activityTitle = '';
+  milestone = '';
+  get drilling() {
+    return this.activity === 'drill';
+  }
+  loadCircuit() {
+    try {
+      this.circuit = progressFrom(JSON.parse(this.store?.readStore(circuitKey) || '{}'));
+      this.courtId = this.circuit.venue;
+    } catch {
+      this.disk10 = false;
+    }
+  }
+  saveCircuit() {
+    try {
+      this.store?.writeStore(circuitKey, JSON.stringify(this.circuit));
+    } catch {
+      this.disk10 = false;
+    }
+  }
+  equip(kind: 'venue' | 'trail', id: number) {
+    if (this.mode !== 'home' || !Number.isInteger(id) || id < 0) return;
+    if (kind === 'venue' && hasVenue(this.circuit, id)) this.courtId = this.circuit.venue = id;
+    else if (kind === 'trail' && this.circuit.xp[this.hero] >= mastery[id])
+      this.circuit.colors[this.hero] = id;
+    else return;
+    this.saveCircuit();
+    this.playCue('pick', this.hero);
+  }
+  beginActivity(kind: Activity, slot = 0) {
+    if (this.net || (this.mode !== 'home' && this.mode !== 'end')) return;
+    const stage = circuitConfig(this, kind, slot);
+    if (!stage) return;
+    if (kind === 'cup' && this.circuit.stage) this.hero = this.circuit.captain;
+    this.activity = kind;
+    this.activitySlot = stage.slot;
+    this.activityDay = stage.day;
+    this.activityTitle = stage.title;
+    this.soloRival = stage.rival;
+    this.versus = false;
+    this.lesson = this.training = this.demo10 = -1;
+    this.target = stage.length;
+    this.difficulty = stage.level;
+    this.eventId = stage.event;
+    this.play();
+  }
+  replay() {
+    if (this.activity === 'solo') this.play();
+    else this.beginActivity(this.activity, this.activitySlot);
+  }
+  target = 11;
+  difficulty = 1;
+  get quick() {
+    return this.target === 5;
+  }
+  holdPower = [false, false];
+  aim: number[][] = [
+    [0, 0],
+    [0, 0],
+  ];
+  lesson = -1;
+  lessonMisses = 0;
+  guided = false;
+  selectedTarget = 5;
+  selectedDifficulty = 1;
+  private saveRules() {
+    try {
+      this.store?.writeStore(
+        'tennis.rules.2',
+        JSON.stringify([this.selectedTarget, this.selectedDifficulty, this.guided]),
+      );
+    } catch {
+      this.disk10 = false;
+    }
+  }
+  selectRules(target: number, level: number) {
+    if (lengths.includes(target) && [0, 1, 2].includes(level)) {
+      this.selectedTarget = target;
+      this.selectedDifficulty = level;
+      this.saveRules();
+    }
+  }
+  startSolo(replayLesson = false) {
+    this.activity = 'solo';
+    this.activityTitle = '';
+    this.versus = this.net = false;
+    this.training = this.demo10 = -1;
+    this.target = this.selectedTarget;
+    this.difficulty = this.selectedDifficulty;
+    this.lesson = replayLesson || !this.guided ? 0 : -1;
+    this.lessonMisses = 0;
+    this.play();
+  }
+  finishLesson() {
+    if (this.lesson < 0) return;
+    this.lesson = -1;
+    this.guided = true;
+    this.saveRules();
+    this.startSolo();
+  }
+  queueAim(x: number, z: number, side = 0) {
+    if (this.mode !== 'play' || this.phase === 'point' || !Number.isFinite(x + z)) return false;
+    if (this.phase === 'ready' ? this.ball.to === side : this.ball.to !== side) return false;
+    const len = Math.hypot(x, z),
+      scale = Math.max(1, len);
+    this.aim[side] = len < 0.18 ? [0, 0] : [x / scale, z / scale];
+    return true;
+  }
+  lessonReason = '';
+  coachHint = '';
+  get stages() {
+    return this.target === 5 ? [4, 6, 8] : this.target === 7 ? [7, 10, 12] : [12, 18, 20];
+  }
+  get finishLine() {
+    return this.target - 1;
+  }
+  get courtName() {
+    return this.activityTitle || this.singleName;
+  }
+  get singleName() {
+    return this.target === 5 ? '闪电单打' : this.target === 7 ? '标准单打' : '海岛单打';
+  }
   hero = 0;
   mode: string = '';
   follow = false;
@@ -78,6 +220,8 @@ export class Match {
   aiZ = 9;
   wards = [false, false];
   used = [0, 0];
+  courtId = 0;
+  music = true;
   sound = true;
   forms = ['Drive', 'Drive'];
   sparks: Spark[] = [];
@@ -175,6 +319,7 @@ export class Match {
   store: SaveStore;
   constructor(store?: SaveStore, audio?: AudioBus, enableEquipment = false) {
     this.store = store;
+    this.loadCircuit();
     this.audio = audio;
     this.GEAR_CHESTS_ENABLED = enableEquipment;
     if (store) {
@@ -197,6 +342,7 @@ export class Match {
           this.records = records;
         const prefs = JSON.parse(store.readStore('heat95') || '{}');
         if (typeof prefs.sound === 'boolean') this.sound = prefs.sound;
+        this.music = typeof prefs.music === 'boolean' ? prefs.music : this.sound;
         if (typeof prefs.follow === 'boolean') this.follow = prefs.follow;
         if (typeof prefs.motion === 'boolean') this.motionOK = this.motionOverride = prefs.motion;
         if (['自动', '流畅', '高清'].includes(prefs.quality)) this.qualityMode = prefs.quality;
@@ -204,13 +350,78 @@ export class Match {
         this.disk10 = false;
       }
     }
-    this.audio?.setEnabled(this.sound);
+    try {
+      const rules = JSON.parse(store?.readStore('tennis.rules.2') || '[]');
+      if (lengths.includes(rules[0])) this.selectedTarget = rules[0];
+      if ([0, 1, 2].includes(rules[1])) this.selectedDifficulty = rules[1];
+      this.guided = rules[2] === true || this.records[0] > 0;
+    } catch {
+      this.disk10 = false;
+    }
+    const xp = this.circuit.xp.map((v, i) =>
+      Math.max(v, Number.isSafeInteger(this.tour.mp[i]) ? this.tour.mp[i] : 0),
+    );
+    this.circuit.xp = xp;
+    this.tour.mp = xp.slice();
+    this.syncMix();
     this.home();
   }
   fire(who: number, quality: number, offset: number, serve = false) {
+    const chosen = this.aim[who].some((v) => v !== 0);
     fire(this, who, quality, offset, serve);
+    if (!who && !serve) {
+      if (quality === 2) this.rallyGoals.perfect++;
+      if (this.ball.tactic) {
+        if (this.ball.tactic.endsWith('线')) this.rallyGoals.wings |= this.ball.tx < 0 ? 1 : 2;
+        if (this.ball.pass) this.rallyGoals.press++;
+        if (this.ball.lift) this.rallyGoals.lob++;
+      }
+    }
+    if (!who && this.ball.force < 4 && this.ball.mix < 0 && !this.versus && this.lesson < 0) {
+      const tint = hues[this.circuit.colors[this.hero]];
+      if (tint) this.ball.tint = tint;
+    }
+    if (this.drilling && serve) feedDrill(this);
+    if (this.lesson >= 0) {
+      if (serve) feedLesson(this);
+      else if (who === 0) this.ball.chosen = chosen;
+    }
   }
   advance(dt: number, dx: number, dz: number) {
+    if (this.drilling) {
+      if (this.phase === 'point') {
+        this.delay -= dt;
+        if (this.delay <= 0) {
+          if (this.finalPoint) {
+            this.lastWin = this.score[0] >= 7 ? 0 : 1;
+            this.showResult(this.lastWin);
+          } else this.ready();
+        }
+        return;
+      }
+      if (this.phase === 'live' && this.ball.to === 1 && this.ball.age > 0.41) {
+        settleFeed(this, true);
+        return;
+      }
+    }
+    if (this.lesson >= 0) {
+      if (this.phase === 'point') {
+        this.delay -= dt;
+        if (this.delay <= 0) {
+          if (this.lastWin === 0) {
+            this.lesson++;
+            this.lessonMisses = 0;
+          } else this.lessonMisses++;
+          if (this.lesson >= lessons.length) this.finishLesson();
+          else this.ready();
+        }
+        return;
+      }
+      if (this.phase === 'live' && this.ball.to === 1 && this.ball.age > 0.44) {
+        gradeLesson(this, true);
+        return;
+      }
+    }
     if (this.audio && this.sound) {
       if (this.phase === 'ready') this.serveSounds(this.delay, this.delay - dt, this.ball.to);
       if (this.phase === 'live') this.landingSounds(this.time - dt, this);
@@ -256,12 +467,7 @@ export class Match {
       this.disk10 = false;
     }
   }
-  rank10 = () =>
-    Math.round(
-      [...this.tour.elo]
-        .sort((a, b) => b - a)
-        .reduce((s, v, i) => s + v * [0.35, 0.25, 0.15, 0.1, 0.08, 0.07][i], 0),
-    );
+  rank10 = () => soloRank(this.tour);
   season10() {
     const now = Date.now(),
       day = Math.floor(now / 86400000);
@@ -273,50 +479,27 @@ export class Match {
       this.tour.boost = 0;
       this.tour.refresh = 0;
     }
-    if (now - this.tour.start >= 2419200000) {
-      this.tour.history.unshift(this.rank10());
-      this.tour.elo = this.tour.elo.map((v) => Math.round(1000 + 0.7 * (v - 1000)));
-      this.tour.games.fill(0);
-      this.tour.start = now;
-    }
+    if (rollSoloSeason(this.tour, now)) this.save10();
   }
   rand10(weights) {
     let v = Math.random() * weights.reduce((a, b) => a + b);
     return weights.findIndex((w) => (v -= w) < 0);
   }
   award10(win) {
-    if (this.training >= 0 || this.versus || this.net) return '';
+    if (this.lesson >= 0 || this.training >= 0 || this.versus || this.net) return '';
     if (this.demo10 >= 0) return '事件试玩 · ' + events[this.demo10][0] + ' · 本场不计分';
+    if (this.activity !== 'solo') {
+      settleCircuit(this, win);
+      return this.activityTitle + ' · ' + (win ? '胜利' : '惜败');
+    }
     this.season10();
-    const old = this.rank10(),
-      v = this.tour.elo[this.hero],
-      s = 1 / (1 + 10 ** ((1000 - v) / 400)),
-      delta = Math.round((this.tour.games[this.hero] < 10 ? 48 : v >= 1900 ? 24 : 32) * (Number(win) - s));
-    this.tour.elo[this.hero] += delta;
-    this.tour.games[this.hero]++;
-    this.tour.appearances[this.hero]++;
-    this.tour.perfect[this.hero] += this.stat.perfect;
-    this.tour.wins[this.hero] += Number(win);
-    this.tour.best = Math.max(this.tour.best, this.stat.longest || 0);
-    const xp = (win ? 30 : 12) + Math.min(15, this.stat.perfect),
-      coins = win ? 120 : 50;
-    this.tour.mp[this.hero] += xp;
+    const { label, xp } = settleSolo(this.tour, this.hero, win, this.stat, this.difficulty, this.target);
+    settleCircuit(this, win, xp);
     if (!this.GEAR_CHESTS_ENABLED) {
       this.save10();
-      return (
-        '' +
-        names[this.hero] +
-        ' ' +
-        (delta > 0 ? '+' : '') +
-        delta +
-        '　综合 ' +
-        old +
-        ' → ' +
-        this.rank10() +
-        '　熟练 +' +
-        xp
-      );
+      return label;
     }
+    const coins = win ? 120 : 50;
     this.tour.cash += coins;
     this.tour.tickets += win ? 2 : 1;
     let loot = '再接再厉';
@@ -331,23 +514,7 @@ export class Match {
       }
     }
     this.save10();
-    return (
-      '' +
-      names[this.hero] +
-      ' ' +
-      (delta > 0 ? '+' : '') +
-      delta +
-      '　综合 ' +
-      old +
-      ' → ' +
-      this.rank10() +
-      '　熟练 +' +
-      xp +
-      ' · 金币 +' +
-      coins +
-      '　' +
-      loot
-    );
+    return label + ' · 金币 +' + coins + '　' + loot;
   }
   get10(i, q) {
     if (!this.GEAR_CHESTS_ENABLED) return;
@@ -627,7 +794,7 @@ export class Match {
     this.sparks.push({ a, b, h, col, size, time: this.time });
   }
   matchPoint() {
-    return this.training < 0 && Math.max(...this.score) >= 10 && this.score[0] !== this.score[1];
+    return this.training < 0 && Math.max(...this.score) >= this.finishLine && this.score[0] !== this.score[1];
   }
   // Both hosts consume the same wall-clock slice. Only portrait timing and
   // hitstop run during a freeze; all gameplay receives the same scaled delta.
@@ -674,19 +841,22 @@ export class Match {
   settleMentor(k, winner) {
     const d = this.growth[k],
       count = this.round + 1;
-    if (this.training >= 0 || d.level === 2) return;
+    if (this.training >= 0 || this.lesson >= 0 || d.level === 2) return;
+    const [entry, unite] = this.quick ? [2, 4] : this.target === 7 ? [3, 5] : [5, 8];
     this.rating[k] = Math.min(
       150,
       this.rating[k] + Math.min(22, 15 + 3 * Number(k === winner) + d.earned + 2 * Number(this.hot())),
     );
-    if (count >= 6) this.rating[k] = Math.max(90, this.rating[k]);
-    if (count >= 9) this.rating[k] = 150;
-    if (count >= 5 && !d.level && this.rating[k] >= 90) {
+    if (count >= entry && this.target < 11)
+      this.rating[k] = Math.max(this.rating[k], count >= unite ? 150 : 90);
+    if (count >= entry + 1) this.rating[k] = Math.max(90, this.rating[k]);
+    if (count >= unite + 1) this.rating[k] = 150;
+    if (count >= entry && !d.level && this.rating[k] >= 90) {
       const id = this.drawBag('mentor' + k, k ? this.opponent() : this.hero);
       d.perks = [id];
       d.joined = [this.time];
       d.level = 1;
-    } else if (count >= 8 && d.level === 1 && this.rating[k] >= 150) d.level = 2;
+    } else if (count >= unite && d.level === 1 && this.rating[k] >= 150) d.level = 2;
     else return;
     d.promoted = this.time;
     d.pulse = this.time;
@@ -704,9 +874,10 @@ export class Match {
   startGrowth() {
     this.eq10 = this.GEAR_CHESTS_ENABLED && this.training < 0 && !this.versus ? this.equip10() : null;
     const pool10 = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12].filter((i) => !this.tour.recent.includes(i));
-    this.eventId = this.training < 0 ? choice(pool10) : -1;
-    if (this.training < 0 && !this.versus && this.demo10 >= 0) this.eventId = this.demo10;
-    else if (this.training < 0 && !this.versus) {
+    if (this.activity === 'solo') this.eventId = this.training < 0 ? choice(pool10) : -1;
+    if (this.lesson >= 0) this.eventId = -1;
+    else if (this.training < 0 && !this.versus && this.demo10 >= 0) this.eventId = this.demo10;
+    else if (this.training < 0 && !this.versus && this.activity === 'solo') {
       this.tour.recent = [this.eventId, ...this.tour.recent.slice(0, 2)];
       this.save10();
     }
@@ -783,8 +954,12 @@ export class Match {
   }
   play(start = true) {
     if (start) {
+      this.holdPower = [false, false];
       this.lastCut = -10;
       this.reward = '';
+      this.milestone = '';
+      this.rallyGoals = { wings: 0, press: 0, lob: 0, perfect: 0 };
+      this.feedHistory = [];
       this.muteStage();
       this.unmuteStage();
       this.playCue('entry');
@@ -796,7 +971,7 @@ export class Match {
     }
     this.reset('play');
     if (start) {
-      if (!this.versus) this.soloRival = this.drawBag('rival', this.hero);
+      if (!this.versus && this.activity === 'solo') this.soloRival = this.drawBag('rival', this.hero);
       this.startGrowth();
       this.rating = [0, 0];
       this.streak = [0, 0];
@@ -816,9 +991,21 @@ export class Match {
     }
   }
   ignition() {
-    return this.training >= 0 || this.round < 12 ? 0 : this.round >= 20 ? 3 : this.round >= 18 ? 2 : 1;
+    const [a, b, c] = this.stages;
+    return this.training >= 0 || this.lesson >= 0 || this.drilling || this.round < a
+      ? 0
+      : this.round >= c
+        ? 3
+        : this.round >= b
+          ? 2
+          : 1;
   }
   ready() {
+    this.aim = [
+      [0, 0],
+      [0, 0],
+    ];
+    this.coachHint = '';
     for (const d of this.growth)
       Object.assign(d, {
         links: 0,
@@ -900,11 +1087,26 @@ export class Match {
         save10: 0,
       }),
     );
-    let side = this.round >= 20 ? this.round % 2 : Math.floor(this.round / 2) % 2;
+    let side = this.round >= this.stages[2] ? this.round % 2 : Math.floor(this.round / 2) % 2;
     if (this.versus) side ^= this.firstServe;
     if (this.training >= 9) {
       side = 1;
       this.delay = tempo.practice;
+    }
+    if (this.drilling) {
+      side = 1;
+      this.ace = false;
+      this.delay = this.round === 0 ? 2.65 : 0.92;
+      this.energy = [0, 0];
+      this.lessonReason = '';
+    }
+    if (this.lesson >= 0) {
+      side = 1;
+      this.round = this.lesson === 0 && this.lessonMisses === 0 ? 0 : this.lesson + 1;
+      this.delay = this.round === 0 ? tempo.countdown : 1.05;
+      this.energy = [0, 0];
+      this.tries = [true, true];
+      this.lessonReason = '';
     }
     this.ball = {
       x: side ? 0.66 : -0.66,
@@ -959,6 +1161,15 @@ export class Match {
   }
   won(side) {
     if (this.phase === 'point') return;
+    if (this.drilling) {
+      settleFeed(this, side === 0);
+      return;
+    }
+    if (this.lesson >= 0) {
+      gradeLesson(this, side === 0);
+      return;
+    }
+    if (side === 1) this.coachHint = missHint(this);
     this.lastWin = side;
     this.streak[side]++;
     this.streak[1 - side] = 0;
@@ -969,7 +1180,9 @@ export class Match {
     this.score[side]++;
     this.phase = 'point';
     this.finalPoint =
-      this.training < 9 && Math.max(...this.score) >= 11 && Math.abs(this.score[0] - this.score[1]) >= 2;
+      this.training < 9 &&
+      Math.max(...this.score) >= this.target &&
+      (this.quick || Math.abs(this.score[0] - this.score[1]) >= 2);
     this.delay = this.training >= 9 ? tempo.practice : this.finalPoint ? tempo.finalPoint : tempo.point;
     this.focus = null;
     this.hitstop = 0;
@@ -977,7 +1190,7 @@ export class Match {
     this.notice = side ? '对手得分' : '你得分了！';
     if (this.finalPoint) {
       // Save the deciding point even if the player closes during its celebration.
-      if (!this.versus && this.demo10 < 0) this.record();
+      if (!this.versus && this.demo10 < 0 && this.activity === 'solo') this.record();
       this.reward = this.award10(!side);
     }
     this.pointSound(side, this.ball);
@@ -1051,6 +1264,12 @@ export class Match {
       this.versus = false;
       this.net = false;
     }
+    this.lesson = -1;
+    this.activity = 'solo';
+    this.activityTitle = '';
+    this.milestone = '';
+    this.target = 11;
+    this.difficulty = 1;
     this.reset('home');
     this.training = -1;
     this.demo10 = -1;
@@ -1127,11 +1346,19 @@ export class Match {
   applySystemMotion(reduced: boolean) {
     this.motionOK = this.motionOverride ?? !reduced;
   }
-  changePref(key: 'sound' | 'follow' | 'quality' | 'motion') {
+  private syncMix() {
+    if (this.audio?.setChannels) this.audio.setChannels(this.sound, this.music);
+    else this.audio?.setEnabled(this.sound);
+  }
+  changePref(key: 'sound' | 'music' | 'follow' | 'quality' | 'motion') {
     if (key === 'sound') {
       this.sound = !this.sound;
-      this.audio?.setEnabled(this.sound);
+      this.syncMix();
       if (this.sound) this.playCue('tap');
+    }
+    if (key === 'music') {
+      this.music = !this.music;
+      this.syncMix();
     }
     if (key === 'follow') this.follow = !this.follow;
     if (key === 'motion') this.motionOK = this.motionOverride = !this.motionOK;
@@ -1141,6 +1368,7 @@ export class Match {
         'heat95',
         JSON.stringify({
           sound: this.sound,
+          music: this.music,
           follow: this.follow,
           motion: this.motionOverride,
           quality: this.qualityMode,
@@ -1196,6 +1424,8 @@ export class Match {
     const fresh = !c.started || c.done;
     if (fresh) {
       this.versus = true;
+      this.lesson = -1;
+      this.target = 11;
       this.training = -1;
       this.hero = q.hero;
       this.rival = q.rival;
@@ -1225,7 +1455,8 @@ export class Match {
         this.strikeSound(q.ball, q.turns, q.hitstop, q);
     } else if (this.sound && this.audio && q.phase === 'live') {
       // Online movement runs on the server. Play each replicated transition once.
-      const p = q.ball, last = this.ball;
+      const p = q.ball,
+        last = this.ball;
       if (p.chill && !last.chill) this.playCue('skate');
       if (p.zap && !last.zap) this.playCue('boost');
       if (p.locked != null && last.locked == null) this.playCue('lock');
@@ -1287,6 +1518,9 @@ export class Match {
         dir10: -(d.dir10 || 0),
         peel: d.peel ? { ...d.peel, x: -d.peel.x } : null,
       }));
+    this.target = q.target ?? 11;
+    if (q.aim) this.aim[0] = q.aim;
+    if (typeof q.holdPower === 'boolean') this.holdPower[0] = q.holdPower;
     this.ball.arrived = arrived;
     this.stat.perfect = q.perfect;
     this.stat.longest = q.longest ?? Math.max(this.stat.longest, q.turns);
@@ -1303,8 +1537,9 @@ export class Match {
       this.showResult(this.lastWin);
     }
   }
-  // One fixed-step game per room. Only movement ever arrives from either client.
-  roomEngine(players: number[], first: number) {
+  // One fixed-step game per room. Clients submit movement, shot intent and skill preferences only.
+  roomEngine(players: number[], first: number, target = 11) {
+    this.target = lengths.includes(target) ? target : 11;
     this.versus = true;
     this.hero = players[0];
     this.rival = players[1];
@@ -1368,6 +1603,9 @@ export class Match {
       if (side && this.ball.dest) p.dest = this.ball.dest.map((n) => -n);
       return {
         frame,
+        target: this.target,
+        aim: this.aim[side],
+        holdPower: this.holdPower[side],
         time: this.time,
         phase: this.phase,
         finalPoint: this.finalPoint,
@@ -1426,6 +1664,27 @@ export class Match {
           ]),
       };
     };
-    return { step, state };
+    const aim = (side: number, x: number, z: number, round: number, turn: number) => {
+      if (this.round === round && this.turns === turn) return this.queueAim(x, z, side);
+      return false;
+    };
+    const reserve = (side: number, hold: boolean) => {
+      if ((side === 0 || side === 1) && typeof hold === 'boolean') this.holdPower[side] = hold;
+    };
+    const forfeit = (loser: number) => {
+      if (this.mode !== 'play' || !(loser === 0 || loser === 1)) return;
+      if (this.finalPoint) {
+        this.showResult(this.lastWin);
+        return;
+      }
+      const winner = 1 - loser;
+      this.lastWin = winner;
+      this.finalPoint = true;
+      this.phase = 'point';
+      this.delay = 0;
+      this.hitstop = 0;
+      this.showResult(winner);
+    };
+    return { step, state, aim, reserve, forfeit };
   }
 }

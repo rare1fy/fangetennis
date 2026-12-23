@@ -2,6 +2,7 @@ import { loadCast } from './platform/loadCast';
 import { screenFrame, designFrame, prepareBackdrop } from './ui/backdrop';
 import { Paint } from './ui/paint';
 import { loadImages } from './platform/images';
+import { createShotControls } from './core/controls';
 import { Match } from './core/match';
 import { isShot } from './core/data';
 import { createPlatform } from './platform';
@@ -10,6 +11,8 @@ import { loadLooks, setLook } from './present/looks';
 import { createAudio } from './audio';
 import { createUI } from './ui';
 import { createEffects } from './effects';
+import { createPrediction } from './net/prediction';
+import { profileClient, requestOnce } from './net/profile';
 import { createRooms } from './net/client';
 
 const platform = createPlatform();
@@ -52,7 +55,33 @@ function createDisplay() {
   }
 }
 const renderer = createDisplay();
-const rooms = createRooms(game);
+const prediction = createPrediction();
+const rooms = createRooms(game, (g, f) => prediction.receive(g, f, platform.now()));
+const profiles = profileClient(game, platform, () => renderer.resetPlayers());
+let ticket = 0;
+async function ranked(board: boolean) {
+  const id = ++ticket;
+  rooms.leave();
+  profiles.cancel();
+  game.reset('lan');
+  game.lan = { status: 'connecting', ranked: !board };
+  try {
+    const secret = await profiles.guest();
+    if (ticket !== id) return;
+    if (!board) rooms.join(undefined, secret);
+    else {
+      const data = await requestOnce({ op: 'leaderboard', id: game.hero, secret });
+      if (ticket === id && data.leaderboard) game.lan = { status: 'leaderboard', board: data.leaderboard };
+    }
+  } catch (e) {
+    if (ticket === id)
+      game.lan = { status: 'error', message: e instanceof Error ? e.message : '无法连接排位服务' };
+  }
+  wake();
+}
+const strokes = createShotControls(game, (x, z) => {
+  if (game.net) rooms.aim(x, z);
+});
 let ui: ReturnType<typeof createUI>;
 let drawEffects: ReturnType<typeof createEffects>;
 let active = true,
@@ -92,10 +121,32 @@ function act(name: string, value?: number | string) {
       game.hero = Number(value);
       game.playCue('pick', game.hero);
       break;
+    case 'journey':
+    case 'drill':
+    case 'cup':
+    case 'daily':
+      game.beginActivity(name, Number(value ?? 0));
+      break;
+    case 'venue':
+    case 'trail':
+      game.equip(name, Number(value));
+      break;
+    case 'length':
+      game.selectRules(+value, game.selectedDifficulty);
+      break;
+    case 'difficulty':
+      game.selectRules(game.selectedTarget, +value);
+      break;
+    case 'reserve':
+      game.holdPower[0] = !game.holdPower[0];
+      if (game.net) rooms.reserve(game.holdPower[0]);
+      break;
+    case 'skip':
+      game.finishLesson();
+      break;
+    case 'lesson':
     case 'play':
-      game.training = -1;
-      game.demo10 = -1;
-      game.play();
+      game.startSolo(name === 'lesson');
       break;
     case 'event':
       game.demo10 = Number(value);
@@ -121,12 +172,15 @@ function act(name: string, value?: number | string) {
       game.play(false);
       break;
     case 'home':
+      ticket++;
+      profiles.cancel();
       rooms.leave();
       game.home();
       break;
     case 'rematch':
-      if (game.net) rooms.again();
-      else game.play();
+      if (game.net && game.lan.ranked) void ranked(false);
+      else if (game.net) rooms.again();
+      else game.replay();
       break;
     case 'quality':
       if (['高清', '流畅', '自动'].includes(String(value))) {
@@ -137,13 +191,36 @@ function act(name: string, value?: number | string) {
       if (game.follow !== !!value) game.changePref('follow');
       break;
     case 'pref':
-      if (value === 'quality' || value === 'follow' || value === 'sound' || value === 'motion')
+      if (
+        value === 'quality' ||
+        value === 'follow' ||
+        value === 'sound' ||
+        value === 'music' ||
+        value === 'motion'
+      )
         game.changePref(value);
       break;
     case 'cue':
       game.playCue(value, game.hero);
       break;
+    case 'leaderboard':
+    case 'match':
+      void ranked(name === 'leaderboard');
+      break;
+    case 'cloud':
+      ticket++;
+      rooms.leave();
+      void profiles.open();
+      break;
+    case 'profile':
+      void profiles.open(String(value));
+      break;
+    case 'claim':
+      void profiles.open('claim', String(value));
+      break;
     case 'lan':
+      ticket++;
+      profiles.cancel();
       rooms.menu();
       break;
     case 'join':
@@ -180,6 +257,7 @@ platform.onPointer((type, x, y, id) => {
     return;
   }
   if (!ui || ui.pointer(type, x, y, id)) return;
+  if (ui.controls && strokes.touch(type, x, y, id, platform.now())) return;
   if (type === 'down' && game.mode === 'play' && !game.joy) game.joy = [x, y, 0, 0, id];
 });
 platform.onKey((type, key) => {
@@ -193,11 +271,14 @@ platform.onKey((type, key) => {
     }
     audio.unlock(game.mode === 'home' || game.mode === 'lan');
     if (ui?.key(key)) return;
+    if (ui?.controls && strokes.key(key)) return;
   }
   if (key.startsWith('Arrow')) game.keys[key] = Number(type === 'down');
 });
 platform.onActive((on) => {
   active = on;
+  strokes.reset();
+  prediction.reset();
   last = 0;
   game.joy = null;
   game.keys = {};
@@ -299,6 +380,10 @@ function frame(now: number) {
     return;
   lastDraw = now;
   dirty = false;
+  if (previousMode !== game.mode) {
+    strokes.reset();
+    if (game.mode !== 'play') prediction.reset();
+  }
   if (previousMode !== game.mode) audio.setLobby(game.mode === 'home' || game.mode === 'lan');
   previousMode = game.mode;
   resetOverlay();
@@ -310,7 +395,8 @@ function frame(now: number) {
       if (game.net) rooms.move(dx / n, dz / n);
       game.frame(elapsed / 1000, dx / n, dz / n);
       if (game.mode === 'play') {
-        renderer.render(game, dx / n, dz / n, elapsed);
+        const displayed = prediction.sample(game, dx / n, dz / n, platform.now());
+        renderer.render(displayed, dx / n, dz / n, elapsed);
         g.save();
         drawEffects(dx / n, dz / n, view);
         g.restore();

@@ -6,12 +6,31 @@ export interface AudioBus {
   clear(): void;
   enable(): void;
   setEnabled(enabled: boolean): void;
+  setChannels?(fx: boolean, music: boolean): void;
   cue(key: string, arg?: number): void;
   strike(power: number, rally: number, hold: number, ball: Ball): void;
   bounce(ball: Ball): void;
 }
+export interface Standing {
+  uid: string;
+  id: number;
+  score: number;
+  wins: number;
+  losses: number;
+  rank: number;
+}
+export interface Board {
+  season: number;
+  endsAt: number;
+  me: Standing;
+  rows: Standing[];
+}
 export interface RoomStatus {
-  status: 'menu' | 'connecting' | 'waiting' | 'hold' | 'error' | 'again';
+  cloud?: import('../net/profile').CloudView;
+  ranked?: boolean;
+  board?: Board;
+  ladder?: Omit<Standing, 'uid' | 'id'> & { delta: number; reason: string };
+  status: 'menu' | 'cloud' | 'leaderboard' | 'connecting' | 'waiting' | 'hold' | 'error' | 'again';
   code?: string;
   message?: string;
   url?: string;
@@ -19,6 +38,7 @@ export interface RoomStatus {
   ping?: number;
 }
 export interface Tour {
+  soloScore?: number;
   cash: number;
   mat: number;
   bag: { q: number; l: number; f: number }[];

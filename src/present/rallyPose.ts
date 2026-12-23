@@ -1,4 +1,4 @@
-import { supportShoulders } from './limbIK';
+import { createJointGuard, supportShoulders } from './limbIK';
 import { Quaternion, Vector3 } from 'three';
 import { tempo } from '../core/tempo';
 import {
@@ -60,6 +60,8 @@ export function createRallyPose() {
     rotation: new Quaternion(),
     position: new Vector3(),
     joints: [] as Quaternion[],
+    guard: createJointGuard(),
+    smashAt: -Infinity,
   }));
   return (m: Athlete, state: CourtFrame, side: number, id: number) => {
     const { phase, time, ball } = state;
@@ -75,6 +77,7 @@ export function createRallyPose() {
     if (!current || phase !== seat.phase) {
       seat.since = time;
       seat.miss = -1;
+      seat.smashAt = -Infinity;
       seat.joints.length = 0;
       if (current && phase === 'point') {
         seat.position.copy(m.position);
@@ -85,6 +88,7 @@ export function createRallyPose() {
       seat.player = m;
       seat.phase = phase;
     }
+    const frameTime = current && live && seat.time >= 0 ? time - seat.time : -1;
     seat.time = time;
     const size = courtScales[id];
     const cycle = move(side, x, z, time, phase, ball, size);
@@ -126,7 +130,11 @@ export function createRallyPose() {
     if (serving) stroke = 'Serve';
     else if (plan) stroke = plan.stroke;
     else if (live && shot && !shot.serve) {
-      if (shot.volleyId >= 0) stroke = 'Volley';
+      // A descending ball can cross the smash threshold between preparation
+      // and contact. Finish the leap instead of switching to a grounded block.
+      if (seat.airborne === 'jump' && swingTime < 0.1) seat.smashAt = shot.t;
+      if (seat.smashAt === shot.t) stroke = 'Smash';
+      else if (shot.volleyId >= 0) stroke = 'Volley';
       else if (shot.high) stroke = 'Smash';
       else if (shot.volley) stroke = 'Block';
       else if (!incoming && ball.lift) stroke = 'Lob';
@@ -177,6 +185,8 @@ export function createRallyPose() {
     stridePose(m, time, cycle, front, run, hit, stroke);
     let landing: Landing;
     const result = () => {
+      const contact = live && !incoming && shot ? 1 - easeFlight((Math.abs(age) - 0.013) / 0.04) : 0;
+      seat.guard.arms(m, serving ? -1 : frameTime, contact);
       supportShoulders(m);
       return {
         landing,
@@ -203,7 +213,8 @@ export function createRallyPose() {
       if (growth.level === 1 && time - growth.promoted < 0.85) {
         const wave = Math.sin((time - growth.promoted) * 3.7);
         m.rotation.y += wave * 1.31;
-        m.parts.ArmL.rotation.z += wave * 2.16;
+        // The victory hand is already raised. Preserve the shoulder arc.
+        m.parts.ArmL.rotation.z += wave * 0.25;
       }
       transition(elapsed);
       return result();
@@ -290,6 +301,7 @@ export function createRallyPose() {
       if (landing === 'jump' && !cycle.ground.landed) state.playCue(front ? 'farStep' : 'step', x);
     }
     seat.airborne = airborne;
+    seat.guard.legs(m, serving ? -1 : frameTime);
     groundFeet(m);
     expression(
       m,

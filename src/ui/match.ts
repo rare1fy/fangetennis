@@ -1,3 +1,4 @@
+import { starGoal, starGoals } from '../core/circuit';
 import { tempo } from '../core/tempo';
 import { selectedLook } from '../present/looks';
 import type { PresentPlayer } from '../present/showcase';
@@ -119,7 +120,13 @@ export function versus(p: Paint, s: ScreenState) {
   }
   titleStamp(p, 'VS', 450, 795, 217, '#ffe10a', t - 198);
   p.ink(
-    s.net ? '好友对战' : s.demo10 >= 0 ? '事件试玩  ·  ' + s.events[s.demo10][0] : '海岛单打',
+    s.net
+      ? s.lan?.ranked
+        ? '快速排位 · 抢 5 分'
+        : '好友对战'
+      : s.demo10 >= 0
+        ? '事件试玩  ·  ' + s.events[s.demo10][0]
+        : s.courtName,
     450,
     1513,
     48,
@@ -185,7 +192,25 @@ export function matchBar(p: Paint, s: ScreenState, act: Command, mentor: () => v
     }
   }
   p.g.restore();
-  if (!s.finalPoint && Math.max(...s.score) >= 10 && s.score[0] !== s.score[1]) {
+  if (s.activity === 'journey') {
+    const done = starGoal(s);
+    p.panel(201, 1360, 411, 70, 19, '#061843e9', '#3d86c7', 4);
+    p.ink((done ? '★ ' : '☆ ') + starGoals[s.activitySlot], 406, 1394, 35, done ? '#a4ff38' : yellow, 373);
+  }
+  if (s.training < 0) {
+    const keep = s.holdPower[0];
+    p.button(
+      29,
+      1462,
+      198,
+      115,
+      keep ? '留大招' : '自动大招',
+      () => act('reserve'),
+      keep ? 'gold' : 'dark',
+      37,
+    );
+  }
+  if (!s.finalPoint && Math.max(...s.score) >= s.finishLine && s.score[0] !== s.score[1]) {
     p.panel(656, 172, 220, 58, 14, '#08204a', '#030f2a', 4);
     p.ink(s.score[0] > s.score[1] ? '我方赛点' : '对手赛点', 766, 200, 36, yellow, 201);
   }
@@ -233,7 +258,7 @@ export function podium(p: Paint, s: ScreenState, act: Command, present?: Present
   g.beginPath();
   g.ellipse(450, 1139, 322, 34, 0, 0, Math.PI * 2);
   p.finish('#06144352');
-  const atlas = p.art[win ? 'prize' : 'defeat'],
+  const atlas = present || selectedLook(i) >= 6 ? null : p.art[win ? 'prize' : 'defeat'],
     size = win ? 991 : 868,
     top = win ? 200 + Math.sin(t * 0.004) * 28 + 180 * bounce : 334 - 152 * bounce;
   if (present) present(i, win ? 'Victory' : 'Defeat', t, 0, win ? 165 * bounce : -135 * bounce);
@@ -246,7 +271,7 @@ export function podium(p: Paint, s: ScreenState, act: Command, present?: Present
   const y = 1161 + (1 - rise(65, 355)) * 23;
   p.box(52, y, 796, 215, '#102c5d', '#081c47');
   p.panel(222, y - 50, 456, 105, 32, '#081732', '#4db3ff', 6);
-  p.ink(s.score.join(' : '), 450, y - 2, 89, white, 407);
+  p.ink(s.drilling ? s.score[0] + ' / 10' : s.score.join(' : '), 450, y - 2, 89, white, 407);
   for (let j = 0; j < 3; j++) {
     const amount = rise(146 + 72 * j, 260);
     const x = 187 + j * 263;
@@ -263,6 +288,32 @@ export function podium(p: Paint, s: ScreenState, act: Command, present?: Present
     g.restore();
   }
   p.ink(s.reward || (s.net ? '好友对战 · 本场不计分' : '本场不计分'), 450, y + 165, 32, yellow, 733);
+  if (s.milestone && (!s.net || s.lan?.ranked)) {
+    p.panel(66, 996, 768, 81, 23, '#061831ef', '#67c7ff', 4);
+    p.ink(s.milestone, 450, 1034, 34, '#c9faff', 723);
+  }
   p.button(37, 1422, 272, 133, '大厅', () => act('home'), 'blue', 53);
-  p.button(334, 1422, 528, 133, '再来一场', () => act('rematch'), 'gold', 66);
+  const advance = win && s.activity === 'journey' && s.activitySlot < 5;
+  const next =
+    s.net && s.lan?.ranked
+      ? '继续排位'
+      : advance
+        ? '下一站'
+        : s.activity === 'cup'
+          ? win && s.circuit.stage
+            ? '下一轮'
+            : '再战海岛杯'
+          : s.drilling
+            ? '再练十球'
+            : '再来一场';
+  p.button(
+    334,
+    1422,
+    528,
+    133,
+    next,
+    () => (advance ? act('journey', s.activitySlot + 1) : act('rematch')),
+    'gold',
+    64,
+  );
 }

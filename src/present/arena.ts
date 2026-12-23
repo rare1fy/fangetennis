@@ -2,6 +2,58 @@ import * as T from "three";
 import { clamp } from "./motion";
 const V = T.Vector3;
 
+// One batched set of camera-facing quads. The lighthouse and rail lamps are
+// behind the players, depth-tested and never drawn over the playable surface.
+export function harborLights(scene: T.Scene) {
+  const material = new T.ShaderMaterial({
+    depthWrite: false,
+    transparent: true,
+    blending: T.AdditiveBlending,
+    uniforms: { strength: { value: 0 }, clock: { value: 0 } },
+    vertexShader: `
+      varying vec2 offset;
+      varying float beam;
+      void main(){
+        vec4 at = modelViewMatrix * instanceMatrix * vec4(0.,0.,0.,1.);
+        offset = position.xy * 2.;
+        beam = step(2., instanceMatrix[0][0]);
+        at.xy += position.xy * vec2(instanceMatrix[0][0],instanceMatrix[1][1]);
+        gl_Position = projectionMatrix * at;
+      }`,
+    fragmentShader: `
+      varying vec2 offset;
+      varying float beam;
+      uniform float strength, clock;
+      void main(){
+        float r = dot(offset, offset);
+        float lens = pow(max(0.,cos(clock*1.61)),8.);
+        float pulse = mix(1.,.57+.67*lens,beam);
+        float alpha = .28*exp(-r*4.1)+.91*exp(-r*77.);
+        alpha += beam*.23*lens*exp(-abs(offset.y)*22.)*(1.-smoothstep(.24,.96,abs(offset.x)));
+        vec3 tone = mix(vec3(.49,.86,1.),vec3(1.,.77,.33),beam);
+        gl_FragColor = vec4(tone,alpha*strength*pulse);
+      }`,
+  });
+  const lights = new T.InstancedMesh(new T.PlaneGeometry(), material, 25);
+  lights.frustumCulled = false;
+  scene.add(lights);
+  const m = new T.Matrix4();
+  lights.setMatrixAt(0, m.makeScale(5.8, 3.6, 1).setPosition(-1.34, 3.91, -20.45));
+  let i = 1;
+  for (const side of [-1, 1]) {
+    for (let j = 0; j < 4; j++)
+      lights.setMatrixAt(i++, m.makeScale(1.5, .64, 1).setPosition(side * (j + .5) * 2.22, .94, -13.5));
+    for (let j = 0; j < 8; j++)
+      lights.setMatrixAt(i++, m.makeScale(1, .83, 1).setPosition(side * 8, .86, -12 + j * 3.24));
+  }
+  return (clock: number, night: number, sunset: number, compact: boolean) => {
+    const strength = night + sunset * .56;
+    lights.visible = !compact && strength > .015;
+    material.uniforms.clock.value = clock;
+    material.uniforms.strength.value = strength;
+  };
+}
+
 /** Static court, water, weather, ambient lights and a batched court deck. */
 export function createArena(scene: T.Scene) {
   const dummy = new T.Object3D();
@@ -78,7 +130,9 @@ export function createArena(scene: T.Scene) {
     return obj(cache[key], c, x, y, z);
   }
   const unit = new T.BoxGeometry(),
-    sphere = new T.SphereGeometry(1, 14, 10);
+    sphere = new T.SphereGeometry(1, 14, 10),
+    scenery = new T.SphereGeometry(1, 10, 7),
+    foam = new T.CircleGeometry(1, 9).rotateX(-Math.PI / 2);
   function box(
     x: number,
     y: number,
@@ -101,16 +155,19 @@ export function createArena(scene: T.Scene) {
     c: number,
     col: number,
   ) {
-    let part = obj(sphere, col, x, y, z);
+    let part = obj(scenery, col, x, y, z);
     part.scale.set(a, b, c);
     return part;
   }
+  // Court, lights and water share a time of day. Only match point
+  // overrides it, and recovery blends back to the player's chosen setting.
+  const night = { value: 0 }, sunset = { value: 0 }, clock = { value: 0 }, detail = { value: 1 };
   const sea = new T.Mesh(
     new T.PlaneGeometry(360, 360),
     new T.ShaderMaterial({
-      uniforms: { night: { value: 0 }, clock: { value: 0 } },
+      uniforms: { night, sunset, clock, detail },
       vertexShader: `varying vec2 pos;void main(){vec4 w=modelMatrix*vec4(position,1.);pos=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}`,
-      fragmentShader: `uniform float night,clock;varying vec2 pos;
+      fragmentShader: `uniform float night,sunset,clock,detail;varying vec2 pos;
  void main(){
  vec2 p=pos*.42;float t=clock*.58;
  vec2 wave=p+vec2(.28*sin(p.y+t)+.15*sin(p.x*2.-t),.26*cos(p.x*.87-t));
@@ -118,11 +175,23 @@ export function createArena(scene: T.Scene) {
  float fade=1.-smoothstep(17.,68.,abs(pos.y));
  float b=smoothstep(1.94,2.23,a)*fade;
  vec3 col=mix(vec3(.059,.53,.55),vec3(.27,.77,.67),.51+.12*a*fade);
- float glint=pow(max(0.,.5+.5*cos(wave.y*18.+wave.x*4.-t*2.)),8.);
+ float glint=pow(max(0.,.5+.5*cos(wave.y*7.1+wave.x*1.8+.5*sin(wave.x*4.)-t*2.)),4.);
  col+=vec3(.4,.34,.24)*b*(.46+.92*glint);
  float shore=abs(max(abs(pos.x)-9.72,abs(pos.y)-16.2)+.12*sin(wave.x*6.+wave.y*7.+t*3.));
  col=mix(col,vec3(.81,1.,.89),.66*(1.-smoothstep(.03,.32,shore)));
- gl_FragColor=vec4(mix(col,col*vec3(.29,.29,.57),night),1.);}`,
+ float depth=smoothstep(19.,52.,-pos.y);
+ float streak=exp(-abs(pos.x+4.3+.33*wave.y)*.36);
+ vec3 evening=col*vec3(.48,.41,.72)+vec3(.29,.095,.24);
+ evening+=vec3(.69,.32,.039)*(.62*depth+.46*streak);
+ col=mix(col,evening,sunset);
+ col=mix(col,vec3(.041,.063,.169)+col*vec3(.15,.23,.42),night);
+ if (detail>.5) {
+   float ripple=smoothstep(.48,.95,glint)*smoothstep(.65,2.24,a)*fade;
+   col+=ripple*mix(vec3(.34,.53,.46),vec3(.95,.66,.21),sunset)*(.23+.92*streak);
+   float beam=exp(-abs(pos.x+1.34+.18*wave.x)*.83);
+   col+=night*beam*vec3(.99,.51,.22)*(.17+.9*ripple);
+ }
+ gl_FragColor=vec4(col,1.);}`,
     }),
   );
   sea.rotation.x = -Math.PI / 2;
@@ -137,15 +206,10 @@ export function createArena(scene: T.Scene) {
     let a = rng() * 48 - 24,
       b = rng() * 51 - 34;
     if (Math.abs(a) < 9 && Math.abs(b) < 15) continue;
-    oval3(
-      a,
-      -2.31,
-      b,
-      0.18 + rng() * 0.52,
-      0.011,
-      0.04 + rng() * 0.09,
-      i % 3 ? 0x69c1af : 0x339e96,
-    );
+    // Distant flecks in the sea are only a few pixels across. Their original
+    // flattened spheres burned more triangles than both foreground players.
+    const fleck = obj(foam, i % 3 ? 0x69c1af : 0x339e96, a, -2.302, b);
+    fleck.scale.set(0.18 + rng() * 0.52, 1, 0.04 + rng() * 0.09);
   }
   for (let n = 0; n < 12; n++) {
     let x = (n % 2 ? 1 : -1) * (n < 6 ? 5.7 + rng() * 5 : 12 + rng() * 3),
@@ -226,8 +290,7 @@ export function createArena(scene: T.Scene) {
   tile(0, -0.59, 0, 18.9, 1, 31.2, 0.28, 0x116879);
   const stage = {
     rain: { value: 0 },
-    night: { value: 0 },
-    clock: { value: 0 },
+    night, sunset, clock, detail,
     spot: { value: new T.Vector2() },
     pulse: { value: 0 },
     color: { value: new T.Color() },
@@ -237,7 +300,7 @@ export function createArena(scene: T.Scene) {
     new T.ShaderMaterial({
       uniforms: stage,
       vertexShader: `varying vec2 p;void main(){p=vec2(position.x,-position.y);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader: `varying vec2 p;uniform float rain,night,clock,pulse;uniform vec2 spot;uniform vec3 color;
+      fragmentShader: `varying vec2 p;uniform float rain,night,sunset,detail,clock,pulse;uniform vec2 spot;uniform vec3 color;
  float hash21(vec2 x){
  vec3 h=fract(vec3(x.xyx)*vec3(.1031,.1030,.0973));
  h+=dot(h,h.yzx+33.33);
@@ -254,26 +317,39 @@ export function createArena(scene: T.Scene) {
  float shade=1.-.12*length(p/vec2(10.,17.));
  vec3 clay=mix(vec3(.91,.35,.21),vec3(1.,.56,.32),.55+.36*cos(p.y*.32)+.09*sin(p.x*.86));
  vec3 day=mix(vec3(.035,.68,.67),clay,inside);
- vec3 dark=mix(vec3(.147,.127,.298),vec3(.12,.27,.45)+.055*cos(.47*p.y),inside);
+ float sunbeam=1.-smoothstep(.8,11.,abs(p.x+.53*p.y+1.));
+ vec3 gold=mix(vec3(.18,.31,.54),vec3(.865,.31,.24),inside);
+ gold+=vec3(.24,.214,.072)*sunbeam*mix(.25,.98,inside)+.025*cos(p.y*.67);
+ day=mix(day,gold,sunset);
+ float pools=1.-smoothstep(1.,9.,length(vec2(p.x*.56,a.y-6.)));
+ vec3 dark=mix(vec3(.096,.135,.31),vec3(.093,.217,.46)+vec3(.035,.11,.14)*pools,inside);
  vec3 c=mix(day,dark,night)*shade;
  c*=1.-.14*smoothstep(7.5,9.25,a.x);
  c*=1.-.21*(1.-smoothstep(.0,.16,abs(p.y+.53)))*step(a.x,7.2);
  float grit=fract(sin(dot(floor(p*69.),vec2(41.2,83.7)))*3214.67);
- float brushed=noise2(p*vec2(.72,14.)+.17*cos(p.x*.9));
- float sweep=smoothstep(0.,.08,abs(fract((p.y+.06*sin(p.x*.4))*.51)-.5));
  c+=(grit-.5)*.031;
- c+=inside*(1.-night*.75)*vec3(1.,.68,.37)*((brushed-.5)*.04+.018*(sweep-.8));
+ if(detail>.5){
+   float brushed=noise2(p*vec2(.72,14.)+.17*cos(p.x*.9));
+   float sweep=smoothstep(0.,.08,abs(fract((p.y+.06*sin(p.x*.4))*.51)-.5));
+   c+=inside*(1.-night*.75)*vec3(1.,.68,.37)*((brushed-.5)*.04+.018*(sweep-.8));
+   // Contact along the rails and under the two umpire seats.
+   vec2 seat=p-sign(p.y)*vec2(3.30,12.65);
+   c*=1.-.29*(1.-smoothstep(.18,1.48,length(seat*vec2(.98,1.54))));
+   float rail=min(abs(8.03-a.x),abs(-13.62-p.y));
+   c*=.73+.27*smoothstep(.0,.79,rail);
+ }
  float net=1.-smoothstep(.04,.64,abs(p.y+.27));
  c*=1.-net*.1*(1.-smoothstep(7.,7.32,a.x));
  float strip=step(abs(a.x-7.45),.045)*step(a.y,10.9)*step(.38,fract(p.y*1.43));
  c+=strip*mix(vec3(.15),vec3(.85,.07,.33),night);
  c+=night*vec3(.04,.21,.34)*exp(-abs(a.x-6.8)*3.);
  vec2 wind=mat2(.82,.57,-.57,.82)*p*.134+clock*vec2(.103,-.059)+vec2(5.,3.);
- float cover=noise2(wind)*.62+noise2(wind*2.1)*.27+noise2(wind*4.1)*.11;
+ float cover=noise2(wind);
+ if(detail>.5)cover=cover*.62+noise2(wind*2.1)*.27+noise2(wind*4.1)*.11;
  float shadow=smoothstep(.41,.62,cover);
  vec3 lilac=c*vec3(.68,.76,.94)+vec3(.045,.066,.17);
- c=mix(c,lilac,(.36*shadow+.52*smoothstep(.49,.53,cover))*(1.-night*.77));
- c=mix(c,c*vec3(.76,.9,1.03)+.06*noise2(p*.42),rain*.83);
+ c=mix(c,lilac,(.36*shadow+.39*smoothstep(.49,.59,cover))*(1.-night*.84));
+ if(rain>.001)c=mix(c,c*vec3(.76,.9,1.03)+.06*noise2(p*.42),rain*.83);
  float d=length(p-spot);
  c+=color*pulse*(.6*exp(-d*1.4)+.36*exp(-abs(d-2.8*(1.-pulse))*13.));
  gl_FragColor=vec4(c,1.);
@@ -297,18 +373,25 @@ export function createArena(scene: T.Scene) {
       transparent: true,
       depthWrite: false,
     }),
-    320,
+    200,
   );
   drops.frustumCulled = false;
   scene.add(drops);
-  function weather(time: number, ace: boolean) {
+  const twilight = new T.Color(0xff8762), flood = new T.Color(0xbde7ff);
+  const peach = new T.Color(0xffbd93), blue = new T.Color(0x909eff);
+  const gold = new T.Color(0xff9a38), ice = new T.Color(0x83d9ff);
+  function weather(time: number, ace: boolean, compact: boolean, motion: boolean) {
+    detail.value = compact ? 0 : 1;
+    shadowGround.visible = !compact;
+    clock.value = time;
+    const dusk = sunset.value, dark = night.value;
     const haze = (Math.sin(time * 0.32) + 1) * 0.5,
-      rain = clamp((Math.sin(time * 0.152 - 1.7) - 0.58) / 0.42, 0, 1);
+      rain = clamp((Math.sin(time * 0.152 - 1.7) - 0.58) / 0.42, 0, 1) * (1 - dusk);
     stage.rain.value = rain;
-    drops.visible = rain > 0.01;
+    drops.visible = rain > 0.01 && !compact && motion;
     if (drops.visible) {
-      drops.material.opacity = 0.43 * rain;
-      for (let i = 0; i < 320; i++) {
+      drops.material.opacity = 0.34 * rain;
+      for (let i = 0; i < drops.count; i++) {
         let y = 10 * (1 - ((i * 0.618 + time * 1.55) % 1));
         dummy.position.set(
           ((i * 7.13) % 24) - 12 + y * 0.19,
@@ -323,14 +406,21 @@ export function createArena(scene: T.Scene) {
       drops.instanceMatrix.needsUpdate = true;
     }
     sun.position.set(
-      -8 + 2.6 * Math.sin(time * 0.087),
-      15,
-      4 + 2 * Math.cos(time * 0.087),
+      -8 + 2.6 * Math.sin(time * 0.087) - dusk * 2 + dark * 3,
+      15 - dusk * 5,
+      4 + 2 * Math.cos(time * 0.087) - dusk * 9,
     );
-    sun.intensity *= 1 - 0.17 * haze - 0.42 * rain;
-    sky.color.setRGB(1 - 0.26 * rain, 0.946 - 0.11 * rain, 0.92 + 0.08 * rain);
+    sun.intensity *= 1 - 0.17 * haze - 0.42 * rain + .18 * dark;
+    sun.color.lerp(twilight, dusk * .72).lerp(flood, dark * .67);
+    rim.color.lerp(gold, dusk * .79).lerp(ice, dark);
+    rim.intensity += dusk * .94;
+    sky.intensity = 1.8 - dusk * .11 - dark * .26;
+    sky.color.setRGB(1 - 0.26 * rain, 0.946 - 0.11 * rain, 0.92 + 0.08 * rain)
+      .lerp(peach, dusk * .6).lerp(blue, dark * .84);
+    sky.groundColor.setHex(0xe3b9bf).lerp(twilight, dusk * .34).lerp(blue, dark * .73);
+    shadowGround.material.color.setHex(0x53378b).lerp(blue, .33 * dusk);
     shadowGround.material.opacity =
-      (ace ? 0.14 : 0.3) * (1 - 0.67 * rain - 0.19 * haze);
+      (ace ? 0.14 : 0.3 + .075 * dusk) * (1 - 0.67 * rain - 0.19 * haze);
   }
   for (let x of [-6.8, -6.15, 6.15, 6.8])
     box(x, 0.009, 0, 0.094, 0.016, 22.08, 0xfffaf0);

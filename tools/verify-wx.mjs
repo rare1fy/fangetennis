@@ -1,5 +1,7 @@
 import { looks } from './roster.mjs';
 import { jerseyAsset, nativeJersey } from './jerseys.mjs';
+import { previewCast } from './preview.mjs';
+import sharp from 'sharp';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 // Chromium's dedicated worker provides real WebGL, Canvas2D and PNG decoding,
@@ -116,6 +118,7 @@ async function runGame({ code, probe, sprites, packages, legacy = false }) {
     },
     loadSubpackage({ name, success }) {
       check(packages[name], 'Unknown subpackage ' + name);
+      check(!loaded.has(name), 'Duplicate package request ' + name);
       importCode(packages[name]);
       loaded.add(name);
       success();
@@ -306,15 +309,14 @@ async function runGame({ code, probe, sprites, packages, legacy = false }) {
     return { test: 'platform', samples, played, socket: 'mock' };
   }
 
-  // Only the selected outfit is decoded at startup.
-  const bootCount = Object.keys(packages).length + 2;
+  const bootCount = 7; // splash and six resident sheets
   for (let attempts = 0; attempts < 300; attempts++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
     if (decoded.length === bootCount && frame) break;
   }
   await Promise.all(decoded);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  check(loaded.size === Object.keys(packages).length && decoded.length === bootCount, 'Missing native atlas');
+  check(loaded.size === 1 && loaded.has('club') && decoded.length === bootCount, 'Unexpected startup load');
   if (!legacy) check(samples === 39, 'Missing inline audio');
   const tick = (n = 1) => {
     while (n--) {
@@ -341,6 +343,7 @@ async function runGame({ code, probe, sprites, packages, legacy = false }) {
   tick(13);
   const lobby = picture();
   check(draws.has('赤焰'), 'Missing online match entry');
+  check(loaded.size === 2 && loaded.has('blue'), 'Initial lobby should load only the selected outfit');
   tap(157, 1485);
   tick();
   check(draws.has('＋ 创建房间'), 'Online match screen did not open');
@@ -384,6 +387,10 @@ async function runGame({ code, probe, sprites, packages, legacy = false }) {
   await Promise.all(decoded);
   check(decoded.length >= bootCount + 1, 'Chosen player did not request the high resolution map');
   check(played > 0, 'Match produced no audio');
+  tick(91);
+  check(draws.has('开赛！') && draws.has('热身 1/5'), 'Missing first-run warm-up');
+  tap(671, 81);
+  tick();
   touch('Start', 350, 1100);
   touch('Move', 550, 1040);
   tick(91);
@@ -407,6 +414,7 @@ async function runGame({ code, probe, sprites, packages, legacy = false }) {
     match,
     resized,
     sprites: decoded.length,
+    loaded: [...loaded],
     played,
   };
 }
@@ -437,23 +445,39 @@ if (!values['platform-only']) {
     sprites = {};
   for (const { name, root } of config.subpackages) packages[name] = fromPack(root + 'game.js');
   for (const name of ['splash', ...Object.keys(packages)]) {
-    const path = name === 'splash' ? name + '.png' : name + '/' + name + '.png';
+    const group = name === 'prize' || name === 'defeat' ? name : 'club';
+    const path = name === 'splash' ? name + '.png' : group + '/' + name + '.png';
     sprites[path] = fromPack(path, 'base64');
-    assert.ok(file('src/assets/' + name + '.png', 'base64') === sprites[path], 'Stale image ' + name);
+    const original = file('src/assets/' + name + '.png', null);
+    const expected =
+      name === 'club' || name === 'blue'
+        ? await sharp(original).png({ palette: true, quality: 98, dither: 0.15 }).toBuffer()
+        : original;
+    assert.ok(expected.toString('base64') === sprites[path], 'Stale image ' + name);
   }
   const records = JSON.parse(file('src/assets/cast.txt'));
+  const paths = [];
   for (const id of looks.keys()) {
     const { buffer, extension } = await jerseyAsset(new URL('src/assets/jerseys/' + id + '.png', root));
     const path = nativeJersey(id, extension);
     sprites[path] = fromPack(path, 'base64');
     assert.ok(buffer.toString('base64') === sprites[path], 'Stale jersey ' + id);
-    const body = 'GameGlobal.__tennisCast[' + id + ']=' + JSON.stringify(records[id]) + ';';
-    assert.equal(
-      Object.values(packages).filter((data) => data.includes(body)).length,
-      1,
-      'Missing or stale skin ' + id,
-    );
+    paths[id] = path;
   }
+  const previews = await previewCast(records, (_, id) => {
+    const group = paths[id].split('/')[0];
+    const body = 'GameGlobal.__tennisFull[' + id + ']=' + JSON.stringify(records[id].data) + ';';
+    assert.ok(packages[group].includes(body), 'Missing or stale skin ' + id);
+    return group;
+  });
+  assert.ok(
+    packages.club.includes('GameGlobal.__tennisCast=' + JSON.stringify(previews) + ';'),
+    'Stale previews',
+  );
+  assert.ok(
+    packages.club.includes('GameGlobal.__tennisJerseys=' + JSON.stringify(paths) + ';'),
+    'Stale jersey paths',
+  );
   const code = fromPack('game.js');
   assert.ok(!code.includes('data:image/png;base64,'), 'Unexpected inline PNG in main package');
   runs.push({ code, sprites, packages }, { code, sprites, packages, legacy: true });

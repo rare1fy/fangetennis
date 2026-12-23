@@ -1,3 +1,6 @@
+import { cloudScreen, cloudDigit } from './cloud';
+import { clubhouse, collection, drillHUD, drills, journey } from './circuit';
+import { rules, coachBar, shotPad } from './rules';
 import { tempo } from '../core/tempo';
 import { choices, selectedLook } from '../present/looks';
 import type { PresentPlayer } from '../present/showcase';
@@ -101,6 +104,14 @@ export function createUI(images: Images, act: Command, present?: PresentPlayer) 
     if (mode === 'pause') return act('resume');
     if (page !== 'base') return open('base', false);
     if (mode === 'play') return screen.net || screen.training >= 9 ? leave() : act('pause');
+    if (mode === 'lan' && lanStatus === 'cloud') {
+      const c = screen.lan.cloud;
+      if (c?.confirm) delete c.confirm;
+      else if (c?.input != null) delete c.input;
+      else act('lan');
+      return;
+    }
+    if (mode === 'lan' && lanStatus === 'leaderboard') return act('lan');
     if (mode !== 'home') return act('home');
   };
   const digit = (key: string) => {
@@ -168,12 +179,28 @@ export function createUI(images: Images, act: Command, present?: PresentPlayer) 
       g.translate(-450, -800);
     }
     if (mode === 'end') podium(p, s, act, present);
+    else if (mode === 'lan' && s.lan.status === 'cloud') cloudScreen(p, s, act);
     else if (mode === 'lan') roomScreen(p, s, act, room, digit, warning);
     else if (mode === 'error') {
       p.backplate();
       dialog(p, '球场启动失败', '无法显示 3D 球场\n请开启 WebGL 后重试', 8, '返回大厅', () => act('home'));
     } else {
       switch (page) {
+        case 'clubhouse':
+          clubhouse(p, s, act, open, back);
+          break;
+        case 'collection':
+          collection(p, s, act, back);
+          break;
+        case 'journey':
+          journey(p, s, act, back);
+          break;
+        case 'drills':
+          drills(p, s, act, back);
+          break;
+        case 'rules':
+          rules(p, s, act, back);
+          break;
         case 'rank':
           ranking(p, s, career, () => (career = !career), back, panels);
           break;
@@ -214,14 +241,23 @@ export function createUI(images: Images, act: Command, present?: PresentPlayer) 
         default:
           if (mode === 'play' || mode === 'pause') {
             if (s.phase === 'ready' && s.round === 0 && s.delay > tempo.countdown) versus(p, s);
-            else matchBar(p, s, act, showMentor, leave);
+            else {
+              if (s.drilling) drillHUD(p, s, act, leave);
+              else if (s.lesson >= 0) coachBar(p, s, act, leave);
+              else matchBar(p, s, act, showMentor, leave);
+              if (mode === 'play') shotPad(p, s);
+            }
           } else drawLobby(p, s, act, open, slide, present);
       }
       if (exit)
         dialog(
           p,
           '退出比赛？',
-          s.net ? '离开后，对手也会结束本场比赛' : '退出后，本场比赛无法继续',
+          s.net
+            ? s.lan.ranked
+              ? '离开本场排位会被判负'
+              : '离开后，对手也会结束本场比赛'
+            : '退出后，本场比赛无法继续',
           3,
           '退出比赛',
           () => act('home'),
@@ -305,6 +341,10 @@ export function createUI(images: Images, act: Command, present?: PresentPlayer) 
       back();
       return true;
     }
+    if (mode === 'lan' && lanStatus === 'cloud') {
+      if (!screen.lan.cloud?.confirm) cloudDigit(screen.lan.cloud, k);
+      return true;
+    }
     if (exit || panels.popup !== null) return true;
     if (mode === 'play' && page !== 'base') return true;
     if (page === 'pick' && (k === 'q' || k === 'Q' || k === 'e' || k === 'E')) {
@@ -350,6 +390,9 @@ export function createUI(images: Images, act: Command, present?: PresentPlayer) 
     draw,
     pointer,
     key,
+    get controls() {
+      return mode === 'play' && page === 'base' && !exit && panels.popup == null;
+    },
     get page() {
       return page;
     },

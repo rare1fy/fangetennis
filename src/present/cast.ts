@@ -1,5 +1,5 @@
 import { supportShoulders } from './limbIK';
-import { fabric } from './detail';
+import { fabric, pendingGeometry } from './detail';
 import { isHuman, playerIds } from './squad';
 import * as T from 'three';
 import { inflateSync } from 'fflate';
@@ -10,13 +10,17 @@ import type { Athlete } from './athletes';
 interface MeshRecord {
   count: number;
   faces: number;
-  data: string;
+  data: string | Uint8Array;
+  detail?: { count: number; faces: number; path: string };
   joints: number[][];
   body?: unknown;
   uv?: number[];
   color: boolean;
 }
 let meshes: MeshRecord[] = [];
+type MeshLoader = (path: string, id: number) => Promise<MeshRecord['data']>;
+let stream: MeshLoader;
+const requests = new Map<number, Promise<MeshRecord['data']>>();
 // Cloning a Three texture also dirties the shared Source. Create every
 // atlas transform before the first draw so repeated switches never re-upload it.
 let previews: T.Texture[] = [];
@@ -25,9 +29,11 @@ function releasePreviews() {
   previews = [];
 }
 import.meta.hot?.dispose(releasePreviews);
-export function installCast(raw: string | MeshRecord[], image?: CanvasImageSource) {
+export function installCast(raw: string | MeshRecord[], image?: CanvasImageSource, loader?: MeshLoader) {
   const records: MeshRecord[] = typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (!Array.isArray(records) || !playerIds.every((id) => records[id]?.uv)) throw Error('球员模型不完整');
+  stream = loader;
+  requests.clear();
   // A sparse release may contain any subset of the six Q skins. Never
   // activate an old human mesh, even when an old host still cached its pack.
   meshes = records.map((record, id) =>
@@ -101,12 +107,10 @@ function decode(data: string) {
 export function hasLook(id: number) {
   return !!meshes[id];
 }
-export function useLook(m: Athlete, id: number) {
-  const src = meshes[id];
-  if (!src) return;
+function geometry(src: MeshRecord) {
   const { count: n, faces, uv, color } = src;
   const g = new T.BufferGeometry(),
-    bytes = decode(src.data);
+    bytes = typeof src.data === 'string' ? decode(src.data) : inflateSync(src.data);
   let offset = 0;
   function take(size: number) {
     const start = offset;
@@ -137,6 +141,48 @@ export function useLook(m: Athlete, id: number) {
   g.setAttribute('skinWeight', new T.BufferAttribute(take(n * 4), 4, true));
   if (color) g.setAttribute('color', new T.BufferAttribute(take(n * 3), 3, true));
   if (offset !== bytes.length) throw Error('球员网格数据损坏');
+  return g;
+}
+
+export function useLook(m: Athlete, id: number) {
+  const src = meshes[id];
+  if (!src) return;
+  const g = geometry(src);
   m.userData.look = id;
   bindPlayer(m, g, src.joints, src.body);
+  const detail = src.detail;
+  if (!detail || !stream) return;
+  let alive = true, attempts = 0, retryAt = 0;
+  g.addEventListener('dispose', () => {
+    alive = false;
+    pendingGeometry.delete(g);
+  });
+  const upgrade = async () => {
+    if (Date.now() < retryAt) return;
+    pendingGeometry.delete(g);
+    attempts++;
+    let request = requests.get(id);
+    if (!request) {
+      request = stream(detail.path, id);
+      requests.set(id, request);
+    }
+    try {
+      const data = await request;
+      if (!alive || meshes[id] !== src || m.skin.geometry !== g) return;
+      // Keep the current pose, bind matrices, material and atlas transform.
+      // The preview and the full mesh share the same authored skeleton.
+      const original = geometry({ ...src, count: detail.count, faces: detail.faces, data });
+      m.skin.geometry = original;
+      m.skin.boundingBox = m.skin.boundingSphere = null;
+      g.dispose();
+    } catch (error) {
+      if (requests.get(id) === request) requests.delete(id);
+      if (!alive || meshes[id] !== src) return;
+      if (attempts < 3) {
+        retryAt = Date.now() + 500 * attempts;
+        pendingGeometry.set(g, upgrade);
+      } else console.warn('球员高清模型加载失败', id, error);
+    }
+  };
+  pendingGeometry.set(g, upgrade);
 }

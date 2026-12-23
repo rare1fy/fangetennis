@@ -9,12 +9,14 @@ export function createAudio() {
   let context: AudioContext | undefined;
   let stage: Stage | undefined;
   let music: ReturnType<typeof makeMusic> | undefined;
+  let effects = true,
+    bgm = true;
   let lobby = false;
   let active = true,
     enabled = true,
     loaded = false;
   preloadSamples().then(() => {
-    if (active && enabled) music?.setLobby(lobby);
+    if (active && enabled) music?.setLobby(lobby && bgm);
   });
 
   function unlock(home = lobby) {
@@ -35,10 +37,10 @@ export function createAudio() {
       stage ??= makeCourtAudio(context);
       music ??= makeMusic(context);
       if (context.state === 'suspended') context.resume?.()?.catch?.(() => {});
-      music.setLobby(lobby);
+      music.setLobby(lobby && bgm);
       if (!loaded) {
         loaded = true;
-        if (home) stage.cue('load');
+        if (home && effects) stage.cue('load');
       }
     } catch {
       /* The host can defer audio until a later user gesture. */
@@ -53,7 +55,7 @@ export function createAudio() {
     } else if (context) {
       context.resume?.()?.catch?.(() => {});
       stage?.enable();
-      music?.setLobby(lobby);
+      music?.setLobby(lobby && bgm);
     }
   }
 
@@ -61,7 +63,15 @@ export function createAudio() {
     unlock,
     setLobby(value: boolean) {
       lobby = value;
-      if (active && enabled) music?.setLobby(value);
+      if (active && enabled) music?.setLobby(value && bgm);
+    },
+    setChannels(fx: boolean, musicOn: boolean) {
+      effects = fx;
+      bgm = musicOn;
+      if (!effects) stage?.clear();
+      enabled = fx || musicOn;
+      if (enabled && !context && loaded) unlock();
+      sync();
     },
     setEnabled(value: boolean) {
       if (enabled === value) return;
@@ -78,16 +88,16 @@ export function createAudio() {
       stage?.clear();
     },
     enable() {
-      if (active && enabled) stage?.enable();
+      if (active && enabled && effects) stage?.enable();
     },
     cue(...args: Parameters<Stage['cue']>) {
-      if (active && enabled) stage?.cue(...args);
+      if (active && enabled && effects) stage?.cue(...args);
     },
     strike(...args: Parameters<Stage['strike']>) {
-      if (active && enabled) stage?.strike(...args);
+      if (active && enabled && effects) stage?.strike(...args);
     },
     bounce(...args: Parameters<Stage['bounce']>) {
-      if (active && enabled) stage?.bounce(...args);
+      if (active && enabled && effects) stage?.bounce(...args);
     },
     dispose() {
       stage?.clear();

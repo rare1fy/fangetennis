@@ -1,9 +1,21 @@
 import { installWardrobe } from '../present/detail';
 import { selectedLook } from '../present/looks';
 import { readJersey } from './jerseys';
+import { mini } from './mini';
+import { fetchAsset, loadPack } from './stream';
 import { installCast } from '../present/cast';
 import data from '../assets/cast.txt?raw';
 import kits from '../assets/kits.png';
+
+async function fullMesh(path: string, id: number) {
+  if (mini) {
+    await loadPack(path);
+    const packed = (globalThis as typeof globalThis & { __tennisFull?: string[] }).__tennisFull?.[id];
+    if (!packed) throw Error('缺少高清模型 ' + id);
+    return packed;
+  }
+  return new Uint8Array(await (await fetchAsset(path)).arrayBuffer());
+}
 
 export async function loadCast(image?: CanvasImageSource) {
   if (!image) {
@@ -17,6 +29,7 @@ export async function loadCast(image?: CanvasImageSource) {
     (globalThis as typeof globalThis & { __tennisCast?: Parameters<typeof installCast>[0] }).__tennisCast ||
       data,
     image,
+    fullMesh,
   );
-  await wardrobe.request(selectedLook(0)).ready;
+  if (!mini && !kits.startsWith('./assets/')) await wardrobe.request(selectedLook(0)).ready;
 }

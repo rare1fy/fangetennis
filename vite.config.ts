@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => ({
     {
       name: 'tennis-web-atlases',
       enforce: 'pre',
-      apply: 'build',
+      apply: (_, env) => env.command === 'build' && env.mode !== 'online',
       async load(id) {
         const path = id.split('?')[0];
         if (/\/src\/assets\/jerseys\/\d+\.png$/.test(path)) {

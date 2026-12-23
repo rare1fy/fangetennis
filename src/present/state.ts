@@ -9,6 +9,7 @@ export type CourtFrame = Readonly<
     | "aiZ"
     | "ball"
     | "contactZone"
+    | "courtId"
     | "cx"
     | "cz"
     | "delay"

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 const target = process.argv[2] || 'http://127.0.0.1:8787/';
 const browser = await chromium.launch({
@@ -15,7 +17,7 @@ const browser = await chromium.launch({
   ],
 });
 const errors = [];
-const expected = readFileSync('dist/index.html');
+const expected = gunzipSync(readFileSync(join(process.env.WEB_DIR || 'dist-server', 'index.html.gz')));
 async function client() {
   const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
   const data = { page, frames: new Map(), code: '', url: '', moves: 0, pings: 0 };
@@ -103,6 +105,27 @@ try {
   await cached.dispose();
   await a.visit(target);
   await a.until('赤焰');
+  const assets = await a.page.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .filter((entry) => entry.name.includes('/assets/'))
+      .map((entry) => entry.name),
+  );
+  assert.ok(assets.length >= 6 && assets.length < 10, 'Unexpected initial atlas count');
+  assert.ok(
+    assets.every((url) => !url.endsWith('.mesh')),
+    'Unselected players downloaded at startup',
+  );
+  const sheet = await a.page.request.head(assets[0]);
+  assert.equal(sheet.status(), 200);
+  assert.match(sheet.headers()['cache-control'], /immutable/);
+  assert.ok(Number(sheet.headers()['content-length']) > 0);
+  const etagAsset = sheet.headers().etag;
+  assert.ok(etagAsset);
+  await sheet.dispose();
+  const reused = await a.page.request.get(assets[0], { headers: { 'If-None-Match': etagAsset } });
+  assert.equal(reused.status(), 304);
+  await reused.dispose();
   await a.tap(180, 1500);
   await a.until('创建房间');
   await a.tap(230, 1480);

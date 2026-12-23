@@ -12,10 +12,10 @@ export async function jerseyAsset(path) {
   return { buffer: jpeg, extension: 'jpg', mime: 'image/jpeg' };
 }
 
-// Keep these paths deterministic across partial builds. All the packages
-// have already loaded by the time the renderer requests a jersey.
+// The default human has its own pack, so the first draw need not download
+// the six animals along with that player's high resolution shirt.
 export const nativeJersey = (id, extension) => {
-  const group = id < 6 ? 'kits' : ['kits', 'book', 'prize', 'defeat', 'looks', 'players'][id - 12];
+  const group = id < 6 ? 'kits' : ['blue', 'book', 'prize', 'defeat', 'looks', 'players'][id - 12];
   if (!group) throw Error('Unknown outfit ' + id);
   return group + '/' + id + '.' + extension;
 };

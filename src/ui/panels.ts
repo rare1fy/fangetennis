@@ -117,7 +117,9 @@ export function settings(
       ? '球路练习'
       : s.demo10 >= 0
         ? '事件试玩'
-        : '海岛单打';
+        : s.lesson >= 0
+          ? '五球教学'
+          : s.courtName;
   shell(p, 40, live ? 380 : 232, 820, live ? 1000 : 1148, live ? sub : '常用功能');
   if (!live) settingsLink(p, 418, 2, '玩法说明与球路练习', () => open('help'));
   settingsLink(p, 566, 10, '角色技能', () => open('skills'));
@@ -126,8 +128,18 @@ export function settings(
   p.rect(540, 835, 240, 3, '#0b469f');
   p.text(live ? '本场设置' : '比赛设置', 450, 836, 34, '#d6f9ff');
   const soundY = 930;
-  settingLabel(p, 7, '音效', soundY);
-  const toggled = p.hit(86, soundY - 61, 724, 122, () => act('pref', 'sound'));
+  p.button(
+    101,
+    soundY - 51,
+    348,
+    100,
+    s.music ? '音乐  开' : '音乐  关',
+    () => act('pref', 'music'),
+    s.music ? 'lime' : 'dark',
+    40,
+  );
+  p.ink('音效', 536, soundY, 41);
+  const toggled = p.hit(469, soundY - 61, 345, 122, () => act('pref', 'sound'));
   const audio = changes(p, state, 'sound', Number(s.sound), 180);
   p.panel(606, soundY - 43, 196, 86, 18, s.sound ? '#67d92b' : '#203b79', ink, 5);
   p.ink(s.sound ? '开启' : '关闭', s.sound ? 666 : 743, soundY + 1, 35);

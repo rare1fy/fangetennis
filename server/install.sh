@@ -11,9 +11,12 @@ release=$(sha256sum SHA256SUMS | cut -c1-16)
 dir=$base/releases/$release
 unit=/etc/systemd/system/fangetennis.service
 install -d -m 755 "$base" "$base/releases" "$dir"
-install -m 644 tennis.cjs index.html.gz "$dir/"
-gzip -dc "$dir/index.html.gz" > "$dir/index.html"
-chmod 644 "$dir/index.html"
+if [ "$(readlink -f "$base/current" || true)" != "$dir" ]; then
+  install -m 644 tennis.cjs index.html.gz assets.pack "$dir/"
+  gzip -dc "$dir/index.html.gz" > "$dir/index.html"
+  chmod 644 "$dir/index.html"
+fi
+for item in tennis.cjs index.html.gz assets.pack; do cmp "$item" "$dir/$item"; done
 node --check "$dir/tennis.cjs"
 old=$(readlink -f "$base/current" || true)
 if [ ! -L "$base/current" ]; then
@@ -22,7 +25,20 @@ if [ ! -L "$base/current" ]; then
   test -z "$(ss -H -lnt 'sport = :18867')"
   old=""
 fi
-if [ -e "$unit" ]; then cmp "$unit" fangetennis.service; fi
+change_unit=0
+if [ -e "$unit" ] && ! cmp -s "$unit" fangetennis.service; then
+  # Only upgrade our known pre-persistence unit. Preserve operator edits.
+  sed '/^StateDirectory/d' fangetennis.service | cmp "$unit" -
+  cp -p "$unit" "$dir/service.before"
+  change_unit=1
+fi
+# Tabs that opened the last build can still request an uncached player after
+# the symlink swap. Keep only that build's pack, never a chain of old packs.
+if [ -n "$old" ] && [ "$old" != "$dir" ] && [ -f "$old/assets.pack" ]; then
+  if ! [ "$old/assets.pack" -ef "$dir/assets.previous" ]; then
+    ln -f "$old/assets.pack" "$dir/assets.previous"
+  fi
+fi
 backup="$base/Caddyfile.before-$release"
 candidate="$base/Caddyfile.candidate-$release"
 new_route=0
@@ -56,6 +72,10 @@ rollback(){
     cat "$backup" > "$cfg"
     systemctl reload caddy || true
   fi
+  if [ "$change_unit" = 1 ]; then
+    install -m 644 "$dir/service.before" "$unit"
+    systemctl daemon-reload
+  fi
   if [ -n "$old" ]; then
     switch_release "$old"
     systemctl restart fangetennis
@@ -68,7 +88,7 @@ rollback(){
 }
 trap rollback ERR
 switch_release "$dir"
-if [ ! -f "$unit" ]; then
+if [ ! -f "$unit" ] || [ "$change_unit" = 1 ]; then
   install -m 644 fangetennis.service "$unit"
   systemctl daemon-reload
 fi

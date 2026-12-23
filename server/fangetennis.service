@@ -5,6 +5,8 @@ After=network.target
 [Service]
 Type=simple
 DynamicUser=yes
+StateDirectory=fangetennis
+StateDirectoryMode=0700
 WorkingDirectory=/opt/fangetennis/current
 Environment=NODE_ENV=production
 Environment=PORT=18867

@@ -1,6 +1,7 @@
 import { Paint, white, yellow } from './paint';
 import { mark } from './bookArt';
 import { arrows } from './lobby';
+import { seasonBoard } from './seasonBoard';
 import type { Command, ScreenState } from './types';
 
 function slots(p: Paint, code: string, y: number) {
@@ -62,14 +63,24 @@ export function roomScreen(
     home = () => act('home'),
     menu = () => act('lan');
   const t = p.motion ? p.now : 0;
+  if (status === 'leaderboard') return seasonBoard(p, s, act);
   if (status === 'menu') {
     p.title('联机对战', home);
-    p.avatar(i, 253, 132 + Math.sin(t * 0.005) * 4, 394);
-    arrows(p, s, act, 295, 365);
-    p.panel(286, 501, 328, 88, 23, '#122d58', '#060b21', 6);
-    p.ink(s.names[i], 390, 546, 48, white, 155);
-    p.panel(481, 518, 99, 56, 10, s.colors[i]);
-    p.ink(s.role[i], 531, 545, 33);
+    p.avatar(i, 304, 118 + Math.sin(t * 0.005) * 4, 292);
+    arrows(p, s, act, 295, 317);
+    p.panel(292, 377, 316, 76, 22, '#122d58', '#060b21', 6);
+    p.ink(s.names[i], 389, 415, 44, white, 142);
+    p.panel(476, 391, 104, 49, 10, s.colors[i]);
+    p.ink(s.role[i], 528, 416, 32);
+    p.button(39, 481, 216, 113, '', () => act('leaderboard'), 'purple');
+    mark(p, 46, 88, 534, 80);
+    p.ink('赛季榜', 184, 534, 36, white, 119);
+    p.button(276, 474, 348, 126, '', () => act('match'), 'gold');
+    mark(p, 42, 337, 535 + Math.sin(t * 0.006) * 4, 100);
+    p.ink('快速排位', 495, 534, 51, white, 213);
+    p.button(645, 481, 216, 113, '', () => act('cloud'), 'blue');
+    mark(p, 51, 692, 534, 75);
+    p.ink('云存档', 789, 534, 36, white, 117);
     p.box(39, 628, 822, 730, '#2258bd', '#123078', 36);
     p.ink(warning || room.message || '输入六位房间号', 450, 680, 39, warning ? yellow : white, 773);
     slots(p, code, 731);
@@ -92,20 +103,29 @@ export function roomScreen(
     return;
   }
   if (status === 'waiting') {
-    const host = !!room.url;
-    p.title(host ? '等待对手' : '等待开赛', home);
+    const ranked = !!room.ranked,
+      host = !!room.url && !ranked;
+    p.title(ranked ? '快速排位' : host ? '等待对手' : '等待开赛', ranked ? menu : home);
     p.box(52, 224, 796, 310, '#2059c6', '#0c388a');
-    mark(p, host ? 4 : 8, 100, 235, 105);
-    p.ink(host ? '我的房间号' : '已加入房间', 450, 272, 43);
-    slots(p, room.code || '', 325);
-    p.ink(
-      room.message || (host ? '把房间号或邀请链接发给好友' : '已准备就绪，等房主连接'),
-      450,
-      486,
-      32,
-      yellow,
-      746,
-    );
+    if (ranked) {
+      const seconds = Math.floor(p.elapsed / 1000);
+      mark(p, 30, 125, 245, 142);
+      p.ink('正在匹配', 450, 289, 58);
+      p.ink(Math.floor(seconds / 60) + ' : ' + String(seconds % 60).padStart(2, '0'), 450, 390, 74, yellow);
+      p.ink(room.message || '找到对手后自动开赛', 450, 480, 36, white, 735);
+    } else {
+      mark(p, host ? 4 : 8, 100, 235, 105);
+      p.ink(host ? '我的房间号' : '已加入房间', 450, 272, 43);
+      slots(p, room.code || '', 325);
+      p.ink(
+        room.message || (host ? '把房间号或邀请链接发给好友' : '已准备就绪，等房主连接'),
+        450,
+        486,
+        32,
+        yellow,
+        746,
+      );
+    }
     p.shape(
       [
         [-10, 713],
@@ -167,13 +187,19 @@ export function roomScreen(
     for (let j = 0; j < 2; j++) {
       p.panel(84 + 434 * j, 1091, 298, 88, 20, '#112b57', '#040d25', 6);
       p.ink(
-        j ? (host ? '等待加入' : '等待房主') : s.names[i] + '  ' + s.role[i],
+        j ? (ranked ? '寻找对手' : host ? '等待加入' : '等待房主') : s.names[i] + '  ' + s.role[i],
         233 + 434 * j,
         1133,
         40,
         white,
         266,
       );
+    }
+    if (ranked) {
+      p.ink('同一对手每天最多计分 3 场', 450, 1297, 42, yellow);
+      for (let j = 0; j < 3; j++) p.circle(409 + 41 * j, 1364, 9 + 4 * Math.sin(t * 0.006 - j), white);
+      p.button(97, 1410, 706, 130, '取消匹配', menu, 'blue', 53);
+      return;
     }
     p.ink(host ? '好友加入后自动开赛' : '连接后自动开赛', 450, 1297, 42);
     if (room.url) p.ink(room.url, 450, 1350, 27, white, 824);

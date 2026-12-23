@@ -62,16 +62,21 @@ it('retains the long-distance dash bonus and scales the CPU chase with the same 
   const fox = solo(1, 5.4);
   fox.frame(1 / 60, 1, 0);
   expect(fox.x * 60).toBeCloseTo(speed(1) * 1.35, 6);
-  const cpu = solo(0);
-  cpu.soloRival = 3;
-  serve(cpu, 5.4, 1);
-  let peak = 0;
-  for (let i = 0; i < 30; i++) {
-    const { ai, aiZ } = cpu;
-    cpu.frame(1 / 60, 0, 0);
-    peak = Math.max(peak, Math.hypot(cpu.ai - ai, cpu.aiZ - aiZ) * 60);
+  // The first chase now uses each difficulty's own speed budget, with
+  // the same global run scale and footwork multiplier as the player.
+  for (const [level, pace] of [7.11, 8.45, 9.27].entries()) {
+    const cpu = solo(0);
+    cpu.soloRival = 3;
+    cpu.difficulty = level;
+    serve(cpu, 5.4, 1);
+    let peak = 0;
+    for (let i = 0; i < 30; i++) {
+      const { ai, aiZ } = cpu;
+      cpu.frame(1 / 60, 0, 0);
+      peak = Math.max(peak, Math.hypot(cpu.ai - ai, cpu.aiZ - aiZ) * 60);
+    }
+    expect(peak).toBeCloseTo(pace * 0.84 * footwork(3), 6);
   }
-  expect(peak).toBeCloseTo(7.73 * 0.84 * footwork(3), 6);
 });
 
 it('all six players can chase an ordinary wide serve after a 200 ms read without a dive', () => {

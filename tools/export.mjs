@@ -1,6 +1,7 @@
 import { polishNormals } from './kit-normals.mjs';
 import { fitNeutralStance } from './bind-stance.mjs';
 import { fitLegs } from './fit-legs.mjs';
+import { fitHinges } from './fit-hinges.mjs';
 import { readMesh, embedTexture } from './mesh-io.mjs';
 import { bindAnimal, paintAnimal } from './bind-animal.mjs';
 import { packCast, looks } from './pack-cast.mjs';
@@ -142,8 +143,9 @@ for (const [look, name] of looks.entries()) {
   }
   const { g, bones, body } = source;
   polishNormals(g, body);
-  if (look >= 12 && !body.legVersion) {
+  if (look >= 12 && !body.hingeVersion) {
     await fitLegs(source, name.slice(0, -5));
+    await fitHinges(source, name.slice(0, -5));
     polishNormals(g, body);
   }
   const provenance = source.provenance;

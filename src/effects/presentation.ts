@@ -30,19 +30,19 @@ export function ultimateCard(s: Match, g: CanvasRenderingContext2D, images: Imag
   const p = new Paint(g, images, null, 0, s.motionOK, clock * 1000, view);
   const { image, x, y, size: span } = lookTile(id, images, true);
   if (!s.motionOK || !image) {
-    p.panel(200, who ? 1299 : 268, 500, 82, 20, '#071230f5', color, 5);
-    p.ink(names[id] + ' · ' + title, 450, who ? 1338 : 307, 44, white, 462);
+    p.panel(200, who ? 1172 : 268, 500, 82, 20, '#071230f5', color, 5);
+    p.ink(names[id] + ' · ' + title, 450, who ? 1211 : 307, 44, white, 462);
     return;
   }
   const start = punch(t / 0.145),
     exit = smooth((t - 0.83) / 0.17);
-  const y0 = who ? 1332 : 320;
+  const y0 = who ? 1205 : 320;
   const width = Math.max(600, 450 - view.left + 42);
   g.save();
-  g.translate(450, y0 + (who ? 1 : -1) * exit * 65);
+  g.translate(450, y0 + (who ? 25 : -65) * exit);
   g.transform(1, -0.049, 0, 1, 0, 0);
   g.globalAlpha = clamp(Math.min(1, t * 28, (1 - t) * 15), 0, 1);
-  g.scale(1, 0.065 + 0.935 * start - 0.93 * exit);
+  g.scale(1, (who ? 0.83 : 1) * (0.065 + 0.935 * start - 0.93 * exit));
   // Bevels, a two-colour keyline, and changing direction on a counter.
   p.rect(-width, -115, 2 * width, 238, '#040820c9');
   p.rect(-width, -110, 2 * width, 220, p.grad(-width, 0, width, 0, color, white, color));
@@ -174,7 +174,7 @@ export function pointCard(s: Match, g: CanvasRenderingContext2D, view: ScreenFra
       ? own
         ? '拿下比赛!'
         : '对方获胜'
-      : a === b && a >= 10
+      : a === b && a >= s.finishLine
         ? '平分!'
         : !s.turns
           ? own

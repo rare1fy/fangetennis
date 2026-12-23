@@ -1,5 +1,6 @@
 import type { Paint } from './paint';
 import type { Command, ScreenState } from './types';
+import { soloSeasonMs, soloTier, soloTiers } from '../core/progress';
 import {
   changes,
   createPanelState,
@@ -19,15 +20,15 @@ import {
 } from './bookArt';
 
 const total = (v: number[]) => v.reduce((a, b) => a + b, 0);
-const grade = (n: number) => (n < 10 ? n + ' / 10' : '已定级');
+const seasonGames = (n: number) => (n < 10 ? n + ' / 10' : n + ' 场');
 const rate = (wins: number, played: number) => (played ? ((100 * wins) / played).toFixed(1) + '%' : '—');
-const thresholds = [0, 1100, 1300, 1500, 1700, 1900, 2200, 2500];
 const metal = ['#ef9a4f', '#cadbf2', '#ffe663', '#98f7eb', '#65deff', '#ea9aff', '#fdb844', '#ff656a'];
 function season(p: Paint, s: ScreenState) {
   const score = s.rank10();
-  const tier = thresholds.filter((v) => score >= v).length - 1;
-  const next = thresholds[tier + 1];
-  const progress = next ? (score - thresholds[tier]) / (next - thresholds[tier]) : 1;
+  const tier = soloTier(score);
+  const start = soloTiers[tier].minimum;
+  const next = soloTiers[tier + 1]?.minimum;
+  const progress = next ? (score - start) / (next - start) : 1;
   const bob = p.motion ? Math.sin(p.now * 0.003) * 5 : 0;
   const x = 184,
     y = 304 + bob;
@@ -81,6 +82,7 @@ function season(p: Paint, s: ScreenState) {
   );
   spark(p, 84, 204, 10 + bob);
   spark(p, 293, 341, 14 - bob, gold);
+  p.ink('单打段位', 329, 184, 32, '#fff', 259, 'left');
   p.ink(s.levels10[tier], 329, 251, 56, '#fff', 263, 'left');
   p.ink(String(score), 830, 251, 65, gold, 191, 'right');
   p.panel(334, 306, 496, 29, 15, '#163271', ink, 5);
@@ -124,9 +126,9 @@ function profile(p: Paint, s: ScreenState, id: number, state: PanelState) {
     p.box(56, 418, 788, 756, '#165bd4', '#124ba9', 30);
     framedHead(p, id, s.colors[id], 330, 546, 163);
     p.ink(s.names[id], 448, 522, 61, '#fff', 302, 'left');
-    p.text(s.role[id] + ' · ' + grade(t.games[id]), 448, 598, 35, '#fff', 322, 'left');
+    p.text(s.role[id] + ' · ' + seasonGames(t.games[id]), 448, 598, 35, '#fff', 322, 'left');
     p.panel(94, 668, 712, 300, 28, '#10377e');
-    ['积分', '熟练度', '出场', '胜场', '胜率', '精准回击'].forEach((label, j) => {
+    ['角色分', '熟练度', '出场', '胜场', '胜率', '精准回击'].forEach((label, j) => {
       const x = 215 + (j % 3) * 236,
         y = 718 + Math.floor(j / 3) * 136;
       p.text(label, x, y, 32, '#b7efff', 202);
@@ -150,12 +152,12 @@ export function ranking(
   panelHeader(p, more ? '生涯数据' : '本机角色榜', more ? 4 : 1, more ? toggle : back);
   season(p, s);
   const t = s.tour;
-  const days = Math.max(0, Math.ceil((t.start + 2419200000 - Date.now()) / 86400000));
+  const days = Math.max(0, Math.ceil((t.start + soloSeasonMs - Date.now()) / 86400000));
   const detail = more
-    ? '总积分 ' + total(t.elo) + '　' + total(t.wins) + ' 胜　最长 ' + t.best + ' 拍'
+    ? '生涯 ' + total(t.appearances) + ' 场　' + total(t.wins) + ' 胜　最长 ' + t.best + ' 拍'
     : 'S' + (t.history.length + 1) + '  海岛赛季　剩余 ' + days + ' 天';
   shell(p, 40, 448, 820, 902, detail);
-  ['名次', '角色', more ? '熟练度' : '胜场', more ? '定级' : '积分'].forEach((label, j) =>
+  ['名次', '角色', more ? '熟练度' : '胜场', more ? '赛季出场' : '角色分'].forEach((label, j) =>
     p.text(label, [136, 310, 517, 696][j], 581, 31),
   );
   const order = s.names.map((_, i) => i).sort((a, b) => t.elo[b] - t.elo[a] || t.mp[b] - t.mp[a]);
@@ -170,13 +172,13 @@ export function ranking(
     p.text(s.names[id], 368, y, 39, '#0a1424', 115);
     const offset = 10 * (1 - a.t) ** 3;
     p.text(more ? t.mp[id] : t.wins[id], 517 + offset, y, 45, '#0a1424', 159);
-    const ranked = more && t.games[id] >= 10;
+    const active = more && t.games[id] >= 10;
     p.text(
-      more ? grade(t.games[id]) : t.elo[id],
+      more ? seasonGames(t.games[id]) : t.elo[id],
       696 + offset,
       y,
       more ? 35 : 44,
-      ranked ? '#007842' : '#0850af',
+      active ? '#007842' : '#0850af',
       171,
     );
     p.shape(
@@ -192,6 +194,7 @@ export function ranking(
     );
   });
   if (s.disk10 === false) p.ink('本机存储不可用，进度仅本次有效', 450, 1381, 28, gold);
+  else p.ink(more ? '换季保留生涯记录与熟练度' : '所有角色共享单打段位', 450, 1381, 29, '#fff');
   footer(p, '我的战绩', () => state.open?.('stats'), more ? '返回角色榜' : '生涯数据', toggle);
   if (typeof state.popup === 'number') profile(p, s, state.popup, state);
 }

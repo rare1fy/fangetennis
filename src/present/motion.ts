@@ -181,7 +181,8 @@ export function readReturn(state: CourtFrame, side: number, x: number, z: number
   )
     return;
   const s = side ? -1 : 1;
-  const planted = !p.bounced && (state.contactZone(side).ready || p.plant > 0);
+  const zone = state.contactZone(side);
+  const planted = !p.bounced && (zone.ready || p.plant > 0);
   const depth = planted ? s * p.tz : Math.abs(z) - 0.49;
   const reach = depth - s * p.z;
   if (!planted && reach < -1.38) return;
@@ -222,6 +223,8 @@ export function readReturn(state: CourtFrame, side: number, x: number, z: number
   const high = py > 1.85;
   const volley = !p.bounced && !planted && Math.abs(pz) < 5.4;
   const stroke = high ? 'Smash' : volley ? 'Block' : gap > 0.08 ? 'Backhand' : 'Drive';
-  const dive = !planted && !high && Math.abs(gap) > 1.78;
+  // A reach that requires a dive for one player can be an ordinary
+  // forehand for another. Match the live strike radius, including gifts.
+  const dive = !planted && !high && Math.abs(gap) > (volley ? zone.volleyReach : zone.reach);
   return { x: px, y: Math.max(0.85, py), z: pz, eta, planted, stroke, gap, dive };
 }

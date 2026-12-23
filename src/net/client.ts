@@ -2,9 +2,16 @@ import { parseRoom } from './roomCode';
 import { roomURL, copyURL, invitation, openSocket } from '../platform/socket';
 import type { Match } from '../core/match';
 
-export function createRooms(game: Match) {
+export function createRooms(game: Match, onFrame?: (game: Match, frame: number) => void) {
   let socket: ReturnType<typeof openSocket>;
   let generation = 0;
+  let lastAim = 0,
+    pendingAim: ReturnType<typeof setTimeout> | undefined;
+  function clearAim() {
+    clearTimeout(pendingAim);
+    pendingAim = undefined;
+    lastAim = 0;
+  }
   let heartbeat: ReturnType<typeof setInterval>;
   let pingAt = 0,
     pendingPing = 0;
@@ -22,6 +29,7 @@ export function createRooms(game: Match) {
     waitingAgain = false;
   function leave() {
     generation++;
+    clearAim();
     send({ op: 'leave' });
     clearInterval(heartbeat);
     resetPing();
@@ -67,7 +75,7 @@ export function createRooms(game: Match) {
     }
     send({ op: 'input', move: current, seq, ping: ping || undefined });
   }
-  function join(value?: string) {
+  function join(value?: string, secret?: string) {
     const code = value === undefined ? undefined : parseRoom(value);
     if (code !== undefined && !/^\d{6}$/.test(code)) {
       game.lan.message = '请输入六位房间号';
@@ -81,7 +89,7 @@ export function createRooms(game: Match) {
     leave();
     const session = { started: false, done: false };
     game.reset('lan');
-    game.lan = { status: 'connecting' };
+    game.lan = { status: 'connecting', ranked: !!secret };
     seen = Date.now();
     sequence = 0;
     last = 0;
@@ -96,6 +104,7 @@ export function createRooms(game: Match) {
       const close = () => {
         if (nonce !== generation) return;
         online = false;
+        clearAim();
         resetPing();
         generation++;
         socket?.close();
@@ -123,7 +132,9 @@ export function createRooms(game: Match) {
             send(
               credentials
                 ? { op: 'resume', ...credentials }
-                : { op: code ? 'join' : 'create', id: game.hero, code },
+                : secret
+                  ? { op: 'match', id: game.hero, secret }
+                  : { op: code ? 'join' : 'create', id: game.hero, code },
             );
           },
           (raw) => {
@@ -145,6 +156,7 @@ export function createRooms(game: Match) {
               game.net = true;
               game.lan = {
                 status: session.started ? 'hold' : 'waiting',
+                ranked: !!secret,
                 code: q.code,
                 url: code ? '' : q.url,
               };
@@ -164,6 +176,29 @@ export function createRooms(game: Match) {
               }
               waitingAgain = false;
               game.receiveLan(q, session);
+              if (q.ladder) {
+                game.lan.ladder = q.ladder;
+                const { delta, score, rank, reason } = q.ladder;
+                game.reward =
+                  '排位  ' +
+                  score +
+                  '  (' +
+                  (delta >= 0 ? '+' : '') +
+                  delta +
+                  ')' +
+                  (rank ? '  ·  第 ' + rank + ' 名' : '');
+                game.milestone = reason
+                  ? reason.replace('离场判负', q.lastWin === 0 ? '对手离场判负' : '我方离场判负')
+                  : '本赛季  ' + q.ladder.wins + ' 胜  ' + q.ladder.losses + ' 负';
+              }
+              onFrame?.(game, q.frame);
+              if (q.done && secret) {
+                clearInterval(heartbeat);
+                generation++;
+                online = false;
+                socket?.close();
+                socket = undefined;
+              }
             }
           },
           close,
@@ -184,7 +219,10 @@ export function createRooms(game: Match) {
   }
   function active(on: boolean) {
     visible = on;
-    if (!on) resetPing();
+    if (!on) {
+      resetPing();
+      clearAim();
+    }
     current = [0, 0];
     send({ op: 'active', visible: on });
   }
@@ -207,5 +245,25 @@ export function createRooms(game: Match) {
     const code = invitation();
     if (code && /^\d{6}$/.test(code)) menu(code);
   }
-  return { join, leave, menu, active, again, copy, openInvite, move };
+  function reserve(hold: boolean) {
+    if (online && visible && game.net) send({ op: 'reserve', hold });
+  }
+  function aim(x: number, z: number) {
+    if (!online || !visible || !game.net) return;
+    // Coalesce high-frequency pointer events, preserving the final direction.
+    const round = game.round,
+      turn = game.turns,
+      token = generation;
+    const flush = () => {
+      pendingAim = undefined;
+      if (token !== generation || !online || !visible || game.round !== round || game.turns !== turn) return;
+      lastAim = Date.now();
+      send({ op: 'aim', x, z, round, turn });
+    };
+    const wait = lastAim + 34 - Date.now();
+    clearTimeout(pendingAim);
+    if (wait > 0) pendingAim = setTimeout(flush, wait);
+    else flush();
+  }
+  return { join, leave, menu, active, again, copy, openInvite, move, aim, reserve };
 }

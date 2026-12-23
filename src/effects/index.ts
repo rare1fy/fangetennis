@@ -1,4 +1,5 @@
 import { actionPulse, showingUltimate, ultimateCard, pointCard } from './presentation';
+import { readAim } from '../core/aim';
 import { tempo } from '../core/tempo';
 import { designFrame, type ScreenFrame } from '../ui/backdrop';
 import { frameImpact as impactTransform } from '../present/motion';
@@ -13,6 +14,37 @@ export function createEffects(
   proj: (x: number, z: number, h?: number) => number[],
 ) {
   let view = designFrame;
+  // Cyan chevrons on the far court show the intended lane. The amber ring
+  // on the near court is the actual feed. Contact quality still affects depth.
+  function previewLane() {
+    const serve = game.phase === 'ready' && game.ball.to === 1;
+    if (!serve && !(game.phase === 'live' && game.ball.to === 0)) return;
+    const a = readAim(game.aim[0]);
+    if (!a || (serve && !a.lane)) return;
+    const side = a.lane || -Math.sign(game.ai || 1);
+    const x = side * (serve ? 2.9 + a.strength : (4.1 + a.strength) * (a.depth > 0 ? 0.75 : 1));
+    const z = serve ? -5.6 : a.depth > 0 ? -10.1 : a.depth < 0 ? -8.9 : -7.4;
+    const [u, v] = proj(x, z);
+    g.save();
+    g.translate(u, v);
+    const beat = game.motionOK ? Math.sin(game.time * 13) : 0;
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    g.beginPath();
+    for (const sign of [-1, 1]) {
+      const d = (35 + beat * 5) * sign;
+      g.moveTo(d, -12);
+      g.lineTo(d - sign * 14, 0);
+      g.lineTo(d, 12);
+    }
+    g.strokeStyle = '#04173a';
+    g.lineWidth = 13;
+    g.stroke();
+    g.strokeStyle = '#71fffa';
+    g.lineWidth = 7;
+    g.stroke();
+    g.restore();
+  }
   function eventDraw10() {
     if (game.training >= 0 || game.phase !== 'live') return;
     g.save();
@@ -299,7 +331,7 @@ export function createEffects(
     g.restore();
   }
   function showMomentum() {
-    if (game.training >= 0) return;
+    if (game.training >= 0 || game.lesson >= 0 || game.eventId < 0) return;
     const d = game.growth[0];
     const flowing = d.flow > 0,
       tint = flowing ? '#73fff2' : '#ffe392';
@@ -642,7 +674,7 @@ export function createEffects(
     g.restore();
   }
   function courtAnnouncement() {
-    if (game.ignition() && game.phase === 'ready' && [12, 18, 20].includes(game.round)) {
+    if (game.ignition() && game.phase === 'ready' && game.stages.includes(game.round)) {
       if (game.delay <= 0.15) return;
       const age = tempo.serve - game.delay,
         tier = game.ignition();
@@ -689,13 +721,15 @@ export function createEffects(
       return;
     }
 
-    if (game.training >= 0) return;
+    if (game.training >= 0 || game.drilling) return;
     if (game.round === 0 && game.phase === 'ready' && game.delay > tempo.countdown) return;
     const initial = game.round === 0 && game.phase === 'ready' && game.delay > 0.9;
     const number = initial ? Math.min(3, Math.ceil((game.delay - 0.9) / 0.6)) : 0;
     const mark =
-      game.score[0] >= 10 && game.score[0] === game.score[1]
-        ? '平分'
+      game.score[0] >= game.finishLine && game.score[0] === game.score[1]
+        ? game.quick
+          ? '决胜球'
+          : '平分'
         : game.ace
           ? game.score[0] > game.score[1]
             ? '我方赛点'
@@ -1520,10 +1554,11 @@ export function createEffects(
         g.restore();
       }
     }
+    previewLane();
     eventDraw10();
     ignitionFX();
     if (game.phase === 'point') {
-      pointCard(game, g, view);
+      if (game.lesson < 0 && !game.drilling) pointCard(game, g, view);
     } else {
       if (!showingUltimate(game)) showMomentum();
       showCalls();

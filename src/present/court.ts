@@ -11,7 +11,8 @@ import {
 import { createRallyPose } from "./rallyPose";
 import { frameCourt } from "./direction";
 import { createClay } from "./clay";
-import { createArena } from "./arena";
+import { createArena, harborLights } from "./arena";
+import { grandstand } from "./grandstand";
 import {
   clamp,
   type Swing,
@@ -55,7 +56,6 @@ export function createCourt(
     batchScenery,
     choiceSeed,
     rim,
-    sea,
     sphere,
     stage,
     sun,
@@ -108,8 +108,18 @@ export function createCourt(
     return shadow;
   };
 
+  const blur = makeCanvas(64,64);
+  const mask = blur.getContext("2d")!;
+  const falloff = mask.createRadialGradient(32,32,0,32,32,32);
+  falloff.addColorStop(0,"#fff");
+  falloff.addColorStop(.49,"#ffffffca");
+  falloff.addColorStop(1,"#ffffff00");
+  mask.fillStyle = falloff;
+  mask.fillRect(0,0,64,64);
+  const penumbra = new T.CanvasTexture(blur);
   const strands = [0, 1, 2].map(() => {
     let a = shade(0, 0, 0.385, 0.18, 0.56);
+    a.material.map = penumbra;
     return a;
   });
   function project(x: number, z: number, h = 0) {
@@ -152,14 +162,7 @@ export function createCourt(
   logo.rotation.x = -Math.PI / 2;
   logo.position.set(0, 0.011, 13.37);
   scene.add(logo);
-  const fans: number[][] = [],
-    crowd = new T.InstancedMesh(
-      new T.SphereGeometry(1, 8, 6),
-      new T.MeshStandardMaterial({ roughness: 0.82 }),
-      1300,
-    );
-  scene.add(crowd);
-  crowd.frustumCulled = false;
+  const fans: number[][] = [];
   const neon = new T.MeshBasicMaterial({ color: 0xffebbe });
   for (let side of [-1, 1]) {
     for (let row = 0; row < 3; row++) {
@@ -201,67 +204,8 @@ export function createCourt(
     }
     box(side * 8.01, 0.8, -1, 0.08, 0.09, 26, 0xffebbe).material = neon;
   }
-  const colorsFan = [
-      0x22bdaa, 0xf9584c, 0xffbd27, 0x3284cf, 0x854cbc, 0xf7eec7,
-    ],
-    pigment = new T.Color();
-  fans.forEach((f, i) =>
-    [
-      choiceSeed(colorsFan),
-      choiceSeed([0xffcc94, 0xd98e66, 0xffdbb0]),
-      choiceSeed(colorsFan),
-      0x151634,
-      0x151634,
-      0xfffaf7,
-    ].forEach((c, j) => crowd.setColorAt(i * 6 + j, pigment.setHex(c))),
-  );
-  crowd.count = fans.length * 6;
-  function animateStand() {
-    let n = 0;
-    function part(
-      x: number,
-      y: number,
-      z: number,
-      w: number,
-      h: number,
-      d: number,
-      rot = 0,
-    ) {
-      dummy.position.set(x, y, z);
-      dummy.rotation.set(0, rot, 0);
-      dummy.scale.set(w, h, d);
-      dummy.updateMatrix();
-      crowd.setMatrixAt(n++, dummy.matrix);
-    }
-    for (let [x, y, z, j] of fans) {
-      let r = Math.atan2(state.ball.x - x, state.ball.z - z),
-        a = Math.sin(r),
-        b = Math.cos(r),
-        h =
-          y +
-          1.22 +
-          (0.074 +
-            (state.ace || state.hot() || state.phase === "point" ? 0.32 : 0)) *
-            Math.max(
-              0,
-              Math.sin(state.time * (state.ace ? 10 : 5) + j * 7.2 + y),
-            );
-      part(x, h - 0.49, z, 0.36, 0.43, 0.35);
-      part(x, h, z, 0.398, 0.413, 0.397);
-      part(x, h + 0.24, z, 0.43, 0.236, 0.43);
-      for (let d of [-1, 1])
-        part(
-          x + a * 0.37 + b * d * 0.13,
-          h + 0.015,
-          z + b * 0.37 - a * d * 0.13,
-          0.049,
-          0.08,
-          0.05,
-        );
-      part(x + a * 0.29, h + 0.195, z + b * 0.29, 0.36, 0.053, 0.25, r);
-    }
-    crowd.instanceMatrix.needsUpdate = true;
-  }
+  const crowd = grandstand(scene, fans, choiceSeed);
+  const lights = harborLights(scene);
   // Ground decals participate in the court depth test. Opaque shoes occlude the ring.
   function decal(
     size: number,
@@ -1358,11 +1302,10 @@ export function createCourt(
         : 0;
     });
   }
-  let frameIndex = 0,
-    compact = false,
+  let compact = false,
+    previousCourt = -1,
     slowFrames = 0,
-    fastFrames = 0,
-    lastCrowd = -1;
+    fastFrames = 0;
   // The wind-up blends into a split step at rest. The racket face remains
   // readable while the player's body is turned away from the camera.
   function render(
@@ -1390,7 +1333,9 @@ export function createCourt(
     }
     begin(compact);
     renderer.shadowMap.autoUpdate = !compact;
-    if (compact) renderer.shadowMap.needsUpdate = frameIndex++ % 2 === 0;
+    // Compact mode keeps the batched contact shadows, skipping the extra
+    // depth pass for both fully skinned athletes.
+    if (compact) renderer.shadowMap.needsUpdate = false;
     if (twin) twin.visible = false;
     if (
       state.opponent() === state.hero &&
@@ -1421,15 +1366,14 @@ export function createCourt(
             : 1.78) *
       (1 - 0.37 * surge);
 
-    if (!compact || state.time < lastCrowd || state.time - lastCrowd >= 0.067) {
-      animateStand();
-      lastCrowd = state.time;
-    }
-    weather(state.time, state.ace);
-    const night = state.ace ? 1 : 0;
-    const blend = !state.motionOK || state.time <= .1 ? 1 : 1 - Math.exp(-Math.min(100, ms) / 165);
+    crowd.update(state, compact);
+    const night = state.ace ? 1 : state.courtId === 2 ? .94 : 0;
+    const dusk = state.courtId === 1 && !state.ace ? 1 : 0;
+    const blend = !state.motionOK || previousCourt !== state.courtId || state.time <= .1
+      ? 1 : 1 - Math.exp(-Math.min(100, ms) / 165);
+    previousCourt = state.courtId;
     stage.night.value += (night - stage.night.value) * blend;
-    stage.clock.value = state.time;
+    stage.sunset.value += (dusk - stage.sunset.value) * blend;
     stage.spot.value.set(state.lastMark?.x || 0, state.lastMark?.z || 0);
     stage.pulse.value = Math.max(0, 1 - (state.time - state.lastDrop) * 2.7);
     stage.color.value.set(state.lastMark?.color || "#ffe277");
@@ -1440,11 +1384,18 @@ export function createCourt(
           ? state.motionOK && Math.sin(state.time * 14) > 0
             ? 0xff763b
             : 0xffce61
-          : 0xffebbe,
+          : state.courtId === 2 ? 0x4ccfff : state.courtId === 1 ? 0xffbc53 : 0xffebbe,
     );
     logo.material.opacity = state.ace ? 0.16 : 0.35;
-    crowd.material.color.set(state.ace ? 0x9494ce : 0xede9e2);
-    sea.material.uniforms.night.value = stage.night.value;
+    crowd.material.color.setHex(state.ace ? 0x9494ce : 0xede9e2);
+    const ignitionLight = state.ignition();
+    sun.color.setHex(ignitionLight ? (ignitionLight >= 2 ? 0xffbc88 : 0xffd4a4) : 0xfff0cd);
+    rim.color.setHex(ignitionLight ? 0xff8548 : 0xa4e9ff);
+    const key = state.hot() ? 1.8 : ignitionLight ? 1.65 : 1.1;
+    rim.intensity = key + (2.7 - key) * stage.night.value;
+    const clock = state.motionOK ? state.time : 0;
+    weather(clock, state.ace, compact, state.motionOK);
+    lights(clock, stage.night.value, stage.sunset.value, compact);
     frameCourt(camera, state, surge);
     clay.begin(state, compact, stage.rain.value);
     models.forEach((m) => (m.visible = false));
@@ -1474,8 +1425,8 @@ export function createCourt(
             (i === 1 || (!!state.ball.dest && !state.ball.trimmed))));
       if (shadow.visible) {
         const height = Math.max(0, Math.min(1, state.ball.h / 4));
-        shadow.material.opacity = .59 - .31 * height;
-        shadow.scale.set(.31 + .16 * height, .19 + .11 * height, 1);
+        shadow.material.opacity = .74 - .41 * height;
+        shadow.scale.set(.37 + .25 * height, .27 + .16 * height, 1);
         shadow.position.set(
           i === 2 ? state.ball.third : i ? state.ball.ghost : state.ball.x,
           0.041,
@@ -1483,15 +1434,7 @@ export function createCourt(
         );
       }
     });
-    const ignitionLight = state.ignition();
-    sun.color.setHex(
-      ignitionLight ? (ignitionLight >= 2 ? 0xffbc88 : 0xffd4a4) : 0xfff0cd,
-    );
-    rim.color.setHex(ignitionLight ? 0xff8548 : 0xa4e9ff);
-    const light = state.hot() ? 1.8 : ignitionLight ? 1.65 : 1.1;
-    rim.intensity = light + (2.7 - light) * stage.night.value;
     matchFX();
-    sea.material.uniforms.clock.value = state.time;
     ribbons.forEach((fn) => fn());
     drawCourt(scene, camera);
   }

@@ -116,6 +116,12 @@ export function drawLobby(
     g.restore();
   }
   quick(463, 1283, 314, 135, () => open('skills'));
+  p.button(22, 701, 169, 156, '', () => open('clubhouse'), 'gold');
+  mark(p, 46, 107, 745, 91);
+  p.ink('俱乐部', 107, 811, 36, white, 148);
+  p.button(705, 555, 171, 130, '', () => open('rules'), 'dark');
+  p.ink(s.selectedTarget + ' 分', 791, 594, 44, yellow, 144);
+  p.ink(['新手', '标准', '高手'][s.selectedDifficulty] + ' ›', 791, 647, 34, white, 144);
   quick(7, 1424, 367, 176, () => act('lan'));
   quick(375, 1424, 525, 176, () => act('play'));
   if (!p.motion) return;

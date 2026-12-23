@@ -57,7 +57,7 @@ function paw(m: Athlete, side: Side, x: number, y: number, z: number, flare = 0.
   const human = isHuman(m.userData.look);
   hand
     .set(x, y, z)
-    .clampLength(human ? 0.493 : 0.21, 0.856)
+    .clampLength(human ? 0.512 : 0.21, 0.856)
     .multiplyScalar(scale);
   const d = hand.length();
   const pivot = (d * d + a * a - b * b) / (2 * d);
@@ -283,6 +283,16 @@ const flair = [1.11, 1.05, 0.86, 1.08, 1, 0.95];
 const spring = [0.92, 0.8, 1.1, 1.43, 1, 0.65];
 const tilt = [-0.08, 0.07, 0.095, -0.104, 0.11, -0.035];
 const lag = [0.95, 0.7, 1.14, 1.45, 0.79, 0.64];
+// Resting guard, racket cant and free hand. Fade into the stroke before
+// its first key, so every player still meets the same incoming ball.
+const guards = [
+  [-0.07, 0.05, -0.13, 0.11, -0.04],
+  [-0.15, -0.09, -0.16, 0.18, -0.12],
+  [0.05, 0.11, 0.12, -0.05, 0.15],
+  [-0.12, 0.08, -0.09, 0.24, 0.03],
+  [0.02, -0.04, 0.14, 0.08, 0.14],
+  [-0.04, -0.12, 0.06, -0.06, -0.07],
+];
 // Extra half-width beyond the standard 0.40 waist at each human kit's hem.
 const hem = [0, 0.07, 0.21, 0.14, 0, 0.09];
 
@@ -450,6 +460,8 @@ export function pose(
     return;
   }
   const key = strokeKey(stroke, h);
+  const idle = (1 - beat) * (1 - pace);
+  const [gripX, gripY, cant, freeX, freeY] = guards[id];
   // The free arm sweeps back to the hip, then up and inward. Carry the
   // heavier racket on a shorter arc. Hands trail the shoulder turn and
   // return to a high, quiet guard as travel becomes lateral. Blend the
@@ -463,8 +475,8 @@ export function pose(
   paw(
     m,
     'R',
-    mix(key[1], -0.185 + 0.095 * pump - 0.25 * clearance, pace),
-    mix(key[2], -0.195 + 0.16 * pump + 0.04 * rise - balance, pace) + 0.035 * breath,
+    mix(key[1], -0.185 + 0.095 * pump - 0.25 * clearance, pace) + idle * gripX,
+    mix(key[2], -0.195 + 0.16 * pump + 0.04 * rise - balance, pace) + 0.035 * breath + idle * gripY,
     mix(key[3], 0.52 + 0.105 * pump + 0.045 * guard, pace),
     flare,
   );
@@ -476,7 +488,7 @@ export function pose(
   const ahead = Math.max(0, forward);
   face(
     m,
-    mix(key[4], -0.67 - 0.04 * ahead, pace),
+    mix(key[4], -0.67 - 0.04 * ahead, pace) + idle * cant,
     mix(key[5], 0.74 - 0.055 * ahead - 0.045 * pump, pace) + 0.042 * breath,
     mix(key[6], 0.34 - 0.16 * ahead - 0.075 * pump, pace),
     key[7],
@@ -484,8 +496,8 @@ export function pose(
   paw(
     m,
     'L',
-    mix(key[8], 0.22 + 0.14 * pump - 0.105 * rise + clearance * smooth(0.55 + pump), pace),
-    mix(key[9], -0.21 - 0.28 * pump + 0.04 * rise + balance, pace) - 0.048 * breath,
+    mix(key[8], 0.22 + 0.14 * pump - 0.105 * rise + clearance * smooth(0.55 + pump), pace) + idle * freeX,
+    mix(key[9], -0.21 - 0.28 * pump + 0.04 * rise + balance, pace) - 0.048 * breath + idle * freeY,
     mix(key[10], 0.445 - 0.185 * pump - 0.04 * rise + 0.085 * guard, pace),
     flare,
   );
@@ -611,7 +623,10 @@ export function courtStride(m: Athlete, c: Stride, side: boolean | number, run: 
   const footprint = isHuman(m.userData.look)
     ? (0.32 - 0.12 * sideways) * Math.sqrt(legScale)
     : (0.34 - 0.145 * sideways) * Math.sqrt(legScale);
-  const stance = Math.min(0.42, footprint / length);
+  // Live sprints cover more ground per step than the in-place clip. Even
+  // the quickest runner needs a loading phase before releasing the toe.
+  const minSupport = ground && isHuman(m.userData.look) ? 0.164 : 0;
+  const stance = clamp(footprint / length, minSupport, 0.42);
   const cursor = c.step / PI,
     index = Math.round(cursor);
   const phase = cursor - index;
@@ -657,6 +672,16 @@ export function courtStride(m: Athlete, c: Stride, side: boolean | number, run: 
       z = dx * sn + dz * cs;
       toe = ground.yaw - yaw;
     }
+    // Transfer the pelvis over the loaded shoe at the edge of the stride.
+    // Subtract the same travel from the ankle target to hold its world pin.
+    if (human && active && supporting && ground) {
+      const reach = Math.hypot(x, z);
+      const portion = clamp(reach - 0.286 * legScale, 0, 0.11 * legScale) / Math.max(0.001, reach);
+      p.Pelvis.position.x += x * portion;
+      p.Pelvis.position.z += z * portion;
+      x *= 1 - portion;
+      z *= 1 - portion;
+    }
     const lift = sin((air * PI) / 2) * Math.min(1, stride * 1.85);
     // Short shins need a slightly taller stance to keep the instep from
     // folding under the ankle at the end of a support phase.
@@ -665,11 +690,18 @@ export function courtStride(m: Athlete, c: Stride, side: boolean | number, run: 
       : (0.538 - 0.048 * stride - 0.039 * stop - (0.17 + 0.078 * rush) * lift) * legScale;
     // When a leg extends on a wide shuffle, lower the hips before solving
     // the knee instead of clamping its entire vector and moving the shoe.
-    const limit = Math.sqrt(Math.max(0.05, (0.608 * legScale) ** 2 - x * x - z * z));
+    // A near-straight leg amplifies a few millimetres of horizontal travel
+    // into a sudden snap at the knee. Keep some flex through push-off.
+    const span = (human ? 0.591 : 0.608) * legScale;
+    const limit = Math.sqrt(Math.max(0.05, span * span - x * x - z * z));
     // Roll off the trailing toe, then let the toes rise ahead of the body.
     // In retreat this depends on leg position, not the phase of a forward run.
+    // A locked court step keeps the whole sole on the surface, even when
+    // the heel in the free-running clip has already begun to rise.
+    const heelRelease = ground && active && supporting ? 0 : smooth((-z / legScale - 0.18) / 0.2);
     const tip = human
-      ? lift * (0.15 + 0.06 * rush - 1.03 * z - 0.08 * sideways)
+      ? lift * (0.15 + 0.06 * rush - 1.03 * z - 0.08 * sideways) +
+        0.145 * heelRelease * (1 - lift)
       : lift * (0.46 + 0.2 * rush + Math.sign(r) * 0.31 * sin(air * PI));
     // Ease back to the resting leg only below the foot-lock threshold.
     // Otherwise the final braking frame pops from a wide step to guard.
@@ -961,26 +993,49 @@ export function expression(m: Athlete, mode: string, t: number, look = 0) {
   if (hurt) p.Tail.rotation.x -= 0.39;
 }
 
+// Victory: raised racket, sprinter's skip, quiet salute, open arms, wave,
+// then a compact fist pump. Losses follow the same physical personalities.
+// Each row holds grip XYZ, free hand XYZ, racket XY and jump height.
+const victories = [
+  [-0.59, 0.48, 0.24, 0.47, 0.24, 0.45, -0.37, 0.93, 0.31],
+  [-0.71, -0.14, 0.31, 0.63, 0.44, 0.18, -0.94, 0.31, 0.39],
+  [-0.44, -0.23, 0.52, 0.26, 0.19, 0.58, -0.49, 0.85, 0],
+  [-0.75, 0.19, 0.24, 0.74, 0.26, 0.16, -0.8, 0.58, 0.36],
+  [-0.42, 0.06, 0.54, 0.58, 0.45, 0.18, -0.64, 0.77, 0.14],
+  [-0.57, -0.26, 0.36, 0.21, 0.06, 0.61, -0.96, 0.28, 0.09],
+];
+const defeats = [
+  [-0.37, -0.54, 0.42, 0.14, -0.27, 0.51, -0.74, -0.39, 0.26],
+  [-0.49, -0.51, 0.16, 0.39, -0.53, 0.12, -0.97, 0.05, 0.16],
+  [-0.19, -0.41, 0.58, -0.08, -0.28, 0.58, -0.69, 0.61, 0.31],
+  [-0.59, -0.31, 0.41, 0.54, -0.29, 0.47, -0.86, -0.13, 0.12],
+  [-0.28, -0.62, 0.26, 0.07, 0.09, 0.59, -0.92, -0.2, 0.21],
+  [-0.12, -0.56, 0.41, 0.16, -0.61, 0.28, -0.83, -0.21, 0.28],
+];
 export function emotion(m: Athlete, win: boolean, t: number) {
   const p = m.parts,
     id = m.userData.number,
     phase = (t * tau) / 0.9,
     wave = sin(phase);
-  const hop = Math.max(0, wave);
-  const turn = tilt[id] * 1.22 + 0.065 * cos(phase);
-  p.Spine.rotation.set(win ? -0.094 + 0.064 * wave : 0.24 + 0.037 * wave, turn, win ? 0.057 * wave : -0.046);
-  p.Head.rotation.set(win ? -0.048 : 0.124 + 0.062 * wave, -turn * 0.64, win ? -0.11 * cos(phase) : 0.119);
+  const [rx, ry, rz, lx, ly, lz, dx, dy, accent] = (win ? victories : defeats)[id];
+  const hop = win ? Math.max(0, wave) * accent : 0;
+  const lift = hop * 2.5;
+  const shake = sin(phase * 2);
+  const turn = tilt[id] * 1.22 + (win && id === 3 ? 0.38 : 0.064) * cos(phase);
+  const bow = win && id === 2 ? 0.23 * (1 - cos(phase)) : 0;
+  p.Spine.rotation.set(win ? -0.094 + 0.064 * wave + bow : accent + 0.037 * wave, turn, win ? 0.057 * wave : tilt[id]);
+  p.Head.rotation.set(win ? -0.048 + 0.4 * bow : 0.124 + 0.062 * wave, -turn * 0.64 + (!win && id % 2 ? 0.16 * shake : 0), win ? -0.11 * cos(phase) : -tilt[id]);
   if (win) {
-    paw(m, 'R', -0.596, 0.369 + 0.17 * wave, 0.29);
-    paw(m, 'L', 0.62, 0.37 + 0.21 * cos(phase * 2), 0.185);
-    face(m, -0.48 + 0.15 * wave, 0.88, 0.14, 0.08);
-    ankle(m, 'L', 0.16, 0.54, 0.082, 0.23 * hop);
-    ankle(m, 'R', -0.12, 0.536 - 0.14 * hop, -0.15 * hop, 0.49 * hop);
-    m.position.y += 0.38 * hop * spring[id];
+    paw(m, 'R', rx, ry + (id === 0 ? 0.19 : 0.072) * wave, rz);
+    paw(m, 'L', lx + (id === 4 ? 0.17 * shake : 0), ly + (id === 5 ? 0.24 * shake : 0.105 * wave), lz);
+    face(m, dx + 0.08 * wave, dy, 0.14, 0.08);
+    ankle(m, 'L', 0.16, 0.54, 0.082, 0.23 * lift);
+    ankle(m, 'R', -0.12, 0.536 - 0.14 * lift, -0.15 * lift, 0.49 * lift);
+    m.position.y += hop * spring[id];
   } else {
-    paw(m, 'R', -0.28, -0.68, 0.33);
-    paw(m, 'L', 0.165, -0.65, 0.31);
-    face(m, -0.93, -0.08, 0.21, 0.34);
+    paw(m, 'R', rx, ry + 0.03 * wave, rz);
+    paw(m, 'L', lx, ly - 0.055 * wave, lz);
+    face(m, dx, dy + 0.048 * wave, 0.21, 0.34);
     ankle(m, 'L', 0.113, 0.485, 0.05);
     ankle(m, 'R', -0.17, 0.489, -0.06);
   }

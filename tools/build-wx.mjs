@@ -1,5 +1,7 @@
 import { looks } from './roster.mjs';
 import { jerseyAsset, nativeJersey } from './jerseys.mjs';
+import { previewCast } from './preview.mjs';
+import sharp from 'sharp';
 import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -43,6 +45,21 @@ const bundle = await build({
   },
 });
 
+// Old generated paths can still exist in a directly imported developer
+// project. Exclude them from uploads without deleting any local files.
+const ignore = [...(project.packOptions?.ignore || [])];
+for (const value of [
+  'blue/blue.png',
+  'kits/kits.png',
+  'players/players.png',
+  'looks/looks.png',
+  'book/book.png',
+  'kits/12.png',
+  'kits/12.jpg',
+]) {
+  if (existsSync(join(out, value)) && !ignore.some((entry) => entry.type === 'file' && entry.value === value))
+    ignore.push({ type: 'file', value });
+}
 const files = {
   'game.js': bundle.outputFiles[0].contents,
   'game.json': json({
@@ -53,6 +70,7 @@ const files = {
   'splash.png': source('splash'),
   'project.config.json': json({
     ...project,
+    packOptions: { ...project.packOptions, ignore },
     compileType: 'game',
     projectname: project.projectname || 'fangetennis',
     description: '热浪网球 · 热浪巡回赛',
@@ -62,35 +80,34 @@ const files = {
   }),
 };
 
-// A full set of skinned meshes can exceed a single native subpackage.
-// Each initializer writes independent look IDs, in any load order.
-const sizes = new Map();
+// Only one subpackage blocks startup. It contains the lobby/court sheets,
+// shared atlas, small skinned previews and all paths needed by the loaders.
+const boot = 'club/game.js';
 for (const { name } of subpackages) {
-  const image = source(name);
-  const init =
-    "'use strict';\nGameGlobal.__tennisCast=GameGlobal.__tennisCast||[];\nGameGlobal.__tennisJerseys=GameGlobal.__tennisJerseys||[];\n";
-  files[name + '/game.js'] = init;
-  files[name + '/' + name + '.png'] = image;
-  sizes.set(name, image.length + init.length);
+  files[name + '/game.js'] = "'use strict';\nGameGlobal.__tennisFull=GameGlobal.__tennisFull||[];\n";
+  const group = name === 'prize' || name === 'defeat' ? name : 'club';
+  const bytes = source(name);
+  files[group + '/' + name + '.png'] =
+    name === 'club' || name === 'blue'
+      ? await sharp(bytes).png({ palette: true, quality: 98, dither: 0.15 }).toBuffer()
+      : bytes;
 }
 const records = JSON.parse(readFileSync(join(root, 'src/assets/cast.txt'), 'utf8'));
-const chunks = [];
+const paths = [];
 for (const id of looks.keys()) {
   if (!records[id]) throw Error('Missing packed outfit ' + id + '. Run npm run models before building.');
   const { extension, buffer } = await jerseyAsset(join(root, 'src/assets/jerseys', id + '.png'));
-  const path = nativeJersey(id, extension),
-    group = path.split('/')[0];
-  const register = 'GameGlobal.__tennisJerseys[' + id + ']=' + JSON.stringify(path) + ';\n';
-  files[path] = buffer;
-  files[group + '/game.js'] += register;
-  sizes.set(group, sizes.get(group) + buffer.length + register.length);
-  chunks.push('GameGlobal.__tennisCast[' + id + ']=' + JSON.stringify(records[id]) + ';\n');
+  paths[id] = nativeJersey(id, extension);
+  files[paths[id]] = buffer;
 }
-for (const data of chunks.sort((a, b) => b.length - a.length)) {
-  const [group, size] = [...sizes].sort((a, b) => a[1] - b[1])[0];
-  files[group + '/game.js'] += data;
-  sizes.set(group, size + Buffer.byteLength(data));
-}
+const previews = await previewCast(records, (_, id) => {
+  const group = paths[id].split('/')[0];
+  files[group + '/game.js'] +=
+    'GameGlobal.__tennisFull[' + id + ']=' + JSON.stringify(records[id].data) + ';\n';
+  return group;
+});
+files[boot] += 'GameGlobal.__tennisJerseys=' + JSON.stringify(paths) + ';\n';
+files[boot] += 'GameGlobal.__tennisCast=' + JSON.stringify(previews) + ';\n';
 for (const [name, contents] of Object.entries(files)) {
   const path = join(out, name);
   mkdirSync(dirname(path), { recursive: true });
@@ -113,3 +130,4 @@ for (const [name, size] of packs) {
   if (size >= 4 * 1048576) throw Error(name + ' exceeds 4 MiB');
 }
 console.log('[wx] dist-wx', mib(total));
+console.log('[wx] launch (main + club)', mib(packs[0][1] + bytes(join(out, 'club'))));

@@ -1,7 +1,7 @@
 {
   "name": "fangetennis",
   "private": true,
-  "version": "10.0.6",
+  "version": "11.0.0",
   "type": "module",
   "description": "热浪网球 · 热浪巡回赛",
   "scripts": {
@@ -31,6 +31,7 @@
     "@types/three": "0.162.0",
     "@types/ws": "8.18.2",
     "esbuild": "0.24.0",
+    "meshoptimizer": "0.18.1",
     "playwright": "1.62.1",
     "prettier": "3.6.2",
     "sharp": "0.34.5",

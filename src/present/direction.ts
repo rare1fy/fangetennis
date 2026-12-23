@@ -4,7 +4,9 @@ import type { CourtFrame } from './state';
 
 function ease(value: number) {
   const t = Math.max(0, Math.min(1, value));
-  return t * t * (3 - 2 * t);
+  // Vanishing speed and acceleration at both ends avoids a visible hitch
+  // as the dolly hands over to the regular rally camera.
+  return t * t * t * (10 + t * (6 * t - 15));
 }
 
 // Camera and HUD projection share a lens. Finish the move before the toss
@@ -24,13 +26,15 @@ export function frameCourt(camera: PerspectiveCamera, state: CourtFrame, surge: 
     moved && state.ignition() && state.phase === 'ready' && [12, 18, 20].includes(state.round)
       ? 2.5 * Math.sin((Math.PI * state.delay) / tempo.serve)
       : 0;
-  const pan = point * (state.lastWin ? state.ai : state.x) * 0.24;
-  const depth = point * (state.lastWin ? -state.aiZ : state.z) * 0.18;
-  camera.fov = (state.follow ? 38 : 43) - (state.motionOK ? surge * 1.48 : 0) + intensity - 2.7 * point;
+  const finish = point * (state.finalPoint ? 1.42 : 1);
+  const pan = finish * (state.lastWin ? state.ai : state.x) * 0.29;
+  const depth = finish * (state.lastWin ? -state.aiZ : state.z) * 0.23;
+  const arc = 4 * lead * (1 - lead);
+  camera.fov = (state.follow ? 38 : 43) - (state.motionOK ? surge * 1.48 : 0) + intensity - 3.2 * finish;
   camera.position.set(
-    state.cx - lead * 2.6 + pan * 0.32,
-    21.6 + state.cz * 0.16 - lead * 13.2 - point * 1.1,
-    34 + state.cz - lead * 16.4 - point * 1.28,
+    state.cx - lead * 2.6 - arc * 0.77 + pan * 0.32,
+    21.6 + state.cz * 0.16 - lead * 13.2 - finish * 1.1 + arc * 0.54,
+    34 + state.cz - lead * 16.4 - finish * 1.28,
   );
   camera.lookAt(state.cx + pan, lead * 0.57, 2.44 + state.cz * 0.68 + lead * 3.62 + depth);
   camera.updateProjectionMatrix();

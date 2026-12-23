@@ -1,5 +1,6 @@
 import type { Match } from './match';
 import { tempo } from './tempo';
+import { cpuLevel, resolveTactics } from './aim';
 import {
   sets,
   legacyCombo,
@@ -21,12 +22,10 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
     id = me ? game.hero : game.opponent(),
     own = game.mods[who],
     speed = game.ball.speed || 0;
-  const mirror =
-    quality === 2 && id === 5 && game.ball.finisher >= 0 && !game.ball.reflected && game.energy[who] >= 4;
+  const available = game.training < 9 && !serve && !game.holdPower[who] && game.energy[who] >= 4;
+  const mirror = available && quality === 2 && id === 5 && game.ball.finisher >= 0 && !game.ball.reflected;
   const charged =
-    game.training < 9 &&
-    !serve &&
-    game.energy[who] >= 4 &&
+    available &&
     (id !== 5 || mirror || (!(game.ball.finisher >= 0) && quality === 2 && game.growth[who].perfect >= 1));
   const d = game.growth[who],
     incoming = game.ball,
@@ -203,6 +202,7 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
     if (charged) {
       finisher = mirror ? incoming.finisher : id;
       game.energy[who] = 0;
+      d.usedUltimate = true;
       skill = [20, 28, 29, 32, 9, 13][finisher];
       special = ult[id][0];
       tint = ult[finisher][2];
@@ -212,18 +212,22 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
       const insight = id === 5 && quality === 2 && speed >= 18 && !d.insight;
       if (game.eventId === 0) d.charge106 = game.time;
       const beforeGain = game.energy[who];
+      // Preserve a fast first ultimate. Later charges need several returns even
+      // when hot rallies, flow and match point bonuses overlap.
+      const trailing = game.score[1 - who] - game.score[who] >= 2;
+      const reload = d.usedUltimate ? (trailing ? 0.46 : 0.31) : 1;
+      const momentum = (game.ace ? 1.5 : 1) * (d.flow > 0 ? 1.5 : 1) * (game.hot() ? 1.95 : 1);
+      const multiplier = Math.min(
+        3,
+        (game.eventId === 0 ? 2 : 1) * Math.min(d.usedUltimate ? 1.17 : 2.35, momentum),
+      );
       game.energy[who] = Math.min(
         4,
         game.energy[who] +
           ([0.5, 1, 2][quality] + (Math.abs(game.ball.z) <= 5.4 ? 0.5 : 0)) *
             (id === 5 ? 0.9 : 1) *
-            Math.min(
-              3,
-              (game.ace ? 1.5 : 1) *
-                (game.eventId === 0 ? 2 : 1) *
-                (d.flow > 0 ? 1.5 : 1) *
-                (game.hot() ? 1.95 : 1),
-            ),
+            reload *
+            multiplier,
       );
       if (lit)
         game.energy[who] = Math.min(
@@ -252,7 +256,8 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
     target =
       (game.training >= 9 ? (Math.random() < 0.5 ? 1 : -1) : game.round % 2 ? 1 : -1) * (2.1 + Math.random());
   if (!game.versus && game.training < 0 && game.round === 0 && who === 1 && game.turns === 1) target = 1.15;
-  if (skill === 9 || skill === 19) target = Math.sign(target) * (2.35 + Math.random() * 0.75);
+  if (skill === 9) target = Math.sign(target) * (2.35 + Math.random() * 0.75);
+  if (skill === 19) target = Math.sign(target) * (4.78 + Math.random() * 0.84);
   let tz = sign * (7 + Math.random() * 1.25),
     start = game.ball.z;
   if (skill === 25) tz = sign * 7.3;
@@ -290,6 +295,7 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
   if (skill === 14) tz = sign * 6.36;
   if (skill === 21) target = clamp(target, -4.8, 4.8);
   if (!human && game.training < 9 && skill < 0 && !crushed) {
+    const level = cpuLevel(game);
     let side =
       game.x > 0.65
         ? -1
@@ -301,7 +307,7 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
               ? -1
               : 1;
     if (game.z < 5.4 && !serve) {
-      if (Math.random() < (game.netTime > 0.75 ? 0.68 : 0.28)) {
+      if (Math.random() < (level === 2 || game.netTime > 0.75 ? 0.68 : 0.28)) {
         skill = 13;
         special = '越顶挑球';
         lift = true;
@@ -320,9 +326,14 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
         spin = -0.54;
         game.aiIntent = '向边线补位';
       }
-    } else if (!serve && game.z > 7.35 && Math.random() < (game.z > 9.85 ? 0.47 : 0.19)) {
+    } else if (
+      !serve &&
+      level !== 0 &&
+      game.z > 7.35 &&
+      Math.random() < (game.z > 9.85 ? 0.47 : 0.19) + (level === 2 ? 0.19 : 0)
+    ) {
       target = side * (1.7 + Math.random() * 1.6);
-      tz = 4.85;
+      tz = level === 2 ? 3.75 : 4.85;
       skill = 16;
       special = '网前卸力';
       spin = 0;
@@ -824,7 +835,7 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
     duration:
       (((serve || (!game.versus && finisher >= 0)
         ? 1
-        : [game.eventId === 2 ? 1.266 : 1.206, 1.258, 0.832, 0.65, 1.166, 1.027][id]) *
+        : [game.eventId === 2 ? 1.245 : 1.17, 1.208, 0.876, 0.98, 0.784, 1.1][id]) *
         (drop
           ? !game.versus && finisher >= 0
             ? me && finisher === 2
@@ -1040,6 +1051,7 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
     if (finisher < 0 && !blade && [0, 2, 3, 5].includes(id))
       game.ball.duration = Math.max(game.ball.duration, id === 5 ? 0.44 : 0.395);
   }
+  resolveTactics(game, who, quality, serve, crushed);
   if (combo === '24' || combo === '42')
     game.ball.fakeDepth =
       game.ball.tz +
@@ -1104,5 +1116,5 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
       perfect: !!special || crushed || (me && quality === 2),
     };
     game.say((me ? '你' : '对手') + ' · ' + (game.aiIntent || special || word) + '　|　回合 ' + game.turns);
-  } else game.say(game.training < 9 ? '移动到蓝圈附近 · 自动挥拍' : upgrades[game.training][4]);
+  } else game.say(game.training < 9 ? '移动到落点环 · 自动挥拍' : upgrades[game.training][4]);
 }

@@ -66,7 +66,11 @@ export function installWardrobe(loader: Loader) {
   return wardrobe;
 }
 
+// Only foreground actors need their full geometry. Benched players and
+// projections may be created in advance; leave those on the resident preview.
+export const pendingGeometry = new WeakMap<T.BufferGeometry, () => void>();
 export function dressPlayer(m: Athlete) {
+  pendingGeometry.get(m.skin.geometry)?.();
   const look = m.userData.look;
   if (!wardrobe || look == null || !m.skin.material.map) return;
   const entry = wardrobe.request(look);

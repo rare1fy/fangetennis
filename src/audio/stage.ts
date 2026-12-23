@@ -6,6 +6,9 @@ export interface Shot {
   tz?: number;
   to?: number;
   blade?: boolean;
+  lift?: boolean;
+  pass?: boolean;
+  speed?: number;
   volleyId?: number;
   finisher?: number;
   element?: number;
@@ -34,6 +37,29 @@ export function makeCourtAudio(ctx: AudioContext) {
   } else {
     mix.connect(ctx.destination);
   }
+  // Two short reflections off opposite sides of the stands. The return
+  // is low-passed and never fed back into the send. No synthetic pitch layer.
+  function reflection(time: number, level: number, side: number) {
+    if (!ctx.createDelay || !ctx.createBiquadFilter) return;
+    const delay = ctx.createDelay(0.2),
+      low = ctx.createBiquadFilter(),
+      send = ctx.createGain();
+    delay.delayTime.value = time;
+    low.type = 'lowpass';
+    low.frequency.value = 3150;
+    low.Q.value = 0.38;
+    send.gain.value = level;
+    delay.connect(low);
+    low.connect(send);
+    if (ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = side;
+      send.connect(pan);
+      pan.connect(mix);
+    } else send.connect(mix);
+    return delay;
+  }
+  const walls = [reflection(0.042, 0.108, -0.65), reflection(0.076, 0.079, 0.71)];
   let serial = 0,
     bounceIndex = 0,
     lastCue = -5,
@@ -77,6 +103,15 @@ export function makeCourtAudio(ctx: AudioContext) {
     src.playbackRate.value = speed;
     gain.gain.value = level;
     src.connect(gain);
+    if (
+      name.startsWith('hit') ||
+      name.startsWith('bounce') ||
+      name === 'serve' ||
+      name === 'body' ||
+      name === 'whistle'
+    ) {
+      for (const wall of walls) if (wall) gain.connect(wall);
+    }
     const nodes: AudioNode[] = [gain];
     if (pan && ctx.createStereoPanner) {
       const panner = ctx.createStereoPanner();
@@ -118,13 +153,17 @@ export function makeCourtAudio(ctx: AudioContext) {
     const release = power === 4 ? Math.max(0, hold) : 0;
     lastHit = ctx.currentTime + release;
     if (release > 0.035) play('air', 0.13 * amp, 0.84, 0, pan);
-    play(contact, [0.93, 0.71, 0.79, 0.88, 1][power] * amp, variation(), release, pan);
+    const pitch = p.lift ? 0.946 : p.pass ? 1.048 : power === 3 ? 1.026 : 1;
+    play(contact, [0.93, 0.71, 0.79, 0.91, 1][power] * amp, variation(0.027) * pitch, release, pan);
     if (power === 2 || power === 3) play('air', 0.075 * amp, variation(0.046), 0.012, pan);
     if (p.blade && power !== 4) {
       play('dash', 0.1 * amp, variation(), 0.025, -pan);
       element(p.volleyId, 0.046, 0.12, pan);
     }
-    if (power === 3) play('perfect', 0.08 * amp, variation(), 0.058, pan);
+    if (power === 3) {
+      play('perfect', 0.059 * amp, variation(), 0.053, pan);
+      play('body', 0.115 * amp, variation(0.032) * 1.17, 0, pan);
+    }
     if (power === 4) {
       const delay = release + 0.024;
       element((p.finisher ?? -1) >= 0 ? p.finisher : p.element, delay, 0.225, pan);
@@ -187,7 +226,7 @@ export function makeCourtAudio(ctx: AudioContext) {
         break;
       case 'point':
         play('point', n ? 0.125 : 0.27, variation(), 0, n ? 0.25 : -0.15);
-        if (!n) play('stands', 0.084, 1.14);
+        if (!n) play('stands', 0.108, variation(0.068), 0.064);
         break;
       case 'win':
         play('win', 0.35);

@@ -2,6 +2,7 @@ import type { Match } from './match';
 import { clamp, palette, footwork, wear, sets, coverage, role } from './data';
 import { flightRatio, easeFlight } from './flight';
 import { tempo } from './tempo';
+import { cpuLevel } from './aim';
 
 // Shared across solo play, both server seats and the CPU. Scale voluntary
 // travel only, keeping stick response, shot clocks and knockback unchanged.
@@ -15,7 +16,7 @@ function receiverReach(game: Match, side: number) {
     counts = sets(mods);
   const cpu = side && !game.versus;
   const base =
-    (cpu ? 1.24 : 1.57) +
+    (cpu && cpuLevel(game) < 2 ? (cpuLevel(game) === 1 ? 1.42 : 1.24) : 1.57) +
     (id === 2 ? 0.38 : id === 5 ? 0.15 : 0) +
     (mods.includes(4) ? 0.25 : 0) +
     (game.wards[side] ? 0.42 : 0);
@@ -31,8 +32,9 @@ function receiverReach(game: Match, side: number) {
     (p.finisher >= 0 ? (p.finisher === 2 ? 0.95 : 0.81) : 1);
   const volley = !p.bounced && Math.abs(p.z) < 5.4;
   const standing = (width + bonus) * scale;
-  const reach = volley ? (width * 0.89 + bonus) * scale : standing;
-  return { base, reach, standing, counts, id, volley };
+  const volleyReach = (width * 0.89 + bonus) * scale;
+  const reach = volley ? volleyReach : standing;
+  return { base, reach, standing, volleyReach, counts, id, volley };
 }
 
 // The court, HUD and both human receivers share the same first-bounce window.
@@ -41,8 +43,10 @@ export function contactZone(game: Match, side: number, standing?: number) {
   const x = p?.forecast ?? p?.tx ?? 0;
   const z = p?.tz ?? 0;
   const demand = game.rallyLoad(game.turns || 0);
+  const range = standing == null && game.phase === 'live' ? receiverReach(game, side) : undefined;
+  const reach = standing ?? range?.standing ?? Infinity;
   const halfWidth = Math.min(
-    standing ?? (game.phase === 'live' ? receiverReach(game, side).standing : Infinity),
+    reach,
     ((game.growth[side] && game.hasGift(side, 6) ? 1.24 : 0.92) - 0.2 * demand) *
       (game.ignition() ? 0.92 : 1) *
       (side ? 1 : game.zone10()),
@@ -61,7 +65,7 @@ export function contactZone(game: Match, side: number, standing?: number) {
     (!p.bounced || (p.touchAge != null && p.age === p.touchAge)) &&
     Math.abs((side ? game.ai : game.x) - x) < halfWidth &&
     Math.abs((side ? game.aiZ : game.z) - Math.abs(z)) < halfDepth;
-  return { x, z, halfWidth, halfDepth, ready };
+  return { x, z, halfWidth, halfDepth, ready, reach, volleyReach: range?.volleyReach ?? reach };
 }
 
 export function advance(game: Match, dt: number, dx: number, dz: number) {
@@ -508,15 +512,26 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
     game.aiSpeed = Math.hypot(...game.secondInput);
   } else {
     // A little more recovery early in the exchange. Long rallies still wear the CPU down.
-    const opening = game.training < 0 && p.finisher < 0 ? clamp((8 - game.turns) / 5, 0, 1) : 0;
+    const level = cpuLevel(game),
+      novice = level === 0,
+      expert = level === 2,
+      memory = game.growth[1];
+    const opening = game.training < 0 && p.finisher < 0 ? clamp((10 - game.turns) / 6, 0, 1) : 0;
     const paceAI =
-      Math.max(4.55, 7.12 - Math.max(0, game.turns - 3) * 0.275) +
+      Math.max(4.55, 7.12 - Math.max(0, game.turns - 3) * (expert ? 0.12 : 0.22)) +
       (game.score[0] - game.score[1] >= 3 ? 0.43 : 0) +
-      opening * 0.61;
+      opening * 0.61 +
+      (novice ? -0.62 : expert ? 1.54 : 0.72);
     // Read the visible stroke, commit to one branch and correct after the reveal.
-    let aim = clamp(-game.x * 0.13, -0.84, 0.84);
+    let aim = novice ? 0 : clamp(-game.x * 0.13, -0.84, 0.84);
+    // Shade towards a recurring lane. A change of direction punishes this read.
+    if (!novice) {
+      aim += (memory.laneBias || 0) * (expert ? 1.12 : 0.65);
+      if (expert && Math.abs(game.x) > 3.6 && game.z > 7.5) runTo = 6.15;
+    }
     if (k) {
-      const reacted = !p.hidden && age > (p.element === 4 ? 0.21 : 0.135 - opening * 0.026);
+      const reacted =
+        !p.hidden && age > (p.element === 4 ? 0.21 : novice ? 0.23 : expert ? 0.09 : 0.135 - opening * 0.026);
       if (!p.read)
         p.read = {
           aim: game.ai,
@@ -551,17 +566,24 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
           !p.hidden &&
           (p.forecast == null || p.forecast === p.tx);
         const rising = game.eventId === 2 && [15, 21, 25, 30].includes(p.skill) && !p.drop && !p.blade;
-        const commit = readable && (r > 0.45 || p.bounced);
+        const commit = readable && (r > (novice ? 0.64 : expert ? 0.29 : 0.45) || p.bounced);
         if (commit) {
+          if (!novice && !read.scouted) {
+            memory.laneBias = (memory.laneBias || 0) * 0.56 + Math.sign(p.tx) * 0.44;
+            read.scouted = true;
+          }
           const targetDepth = clamp(Math.abs(p.tz) + (rising ? 0.24 : p.drop ? 0.3 : 0.54), 1.8, 11.15);
-          const weight = rising ? 1 : Math.max(game.eventId === 2 ? 0.74 : 0.41, opening * 0.86);
+          const weight =
+            rising || expert ? 1 : novice ? 0.45 : Math.max(game.eventId === 2 ? 0.74 : 0.51, opening * 0.86);
           depth += (targetDepth - depth) * weight;
         }
         const slope = (visible - p.sx) / travel;
         const trust = clamp(travel / 6, 0.18, 1);
         let prediction = visible + slope * Math.max(0, p.z + depth) * trust;
         if (commit) {
-          const focus = clamp((r - 0.45) * 2.5, 0, 1) * (rising ? 0.94 : 0.65 * opening);
+          const focus = expert
+            ? 0.93
+            : clamp((r - 0.45) * 2.5, 0, 1) * (rising ? 0.94 : 0.42 + 0.45 * opening);
           prediction += ((p.bounced ? p.x : p.tx) - prediction) * focus;
         }
         read.aim = clamp(
@@ -596,7 +618,7 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
               ? 1.12
               : 1.1
             : 1) *
-          (k ? paceAI : 4.6 + 0.76 * opening) *
+          (k ? paceAI : 5.34 + 0.76 * opening + (expert ? 1.95 : 0.9)) *
           pace(1, game.opponent(), Math.abs(ax)),
       );
     if (distAI > 0.001) {

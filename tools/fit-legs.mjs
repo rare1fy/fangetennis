@@ -5,7 +5,7 @@ import { BufferAttribute, Vector3 } from 'three';
 import sharp from 'sharp';
 import { pad, raster } from './kit-uv.mjs';
 
-const kits = {
+export const kits = {
   // calf radius, skin, leather, optional sock stripe
   Ember: [0.123, [249, 168, 103], [224, 28, 37]],
   Volt: [0.128, [223, 137, 73], [54, 45, 53], [255, 213, 8]],
@@ -200,26 +200,6 @@ function bridge(points, indices, body, low) {
       );
       return ring.slice(pivot).concat(ring.slice(0, pivot));
     }
-    // Stitch contours of unequal length by advancing the nearer next edge.
-    function connect(a, b) {
-      let i = 0,
-        j = 0;
-      while (i < a.length || j < b.length) {
-        const u = a[i % a.length],
-          v = b[j % b.length];
-        const nextU = a[(i + 1) % a.length],
-          nextV = b[(j + 1) % b.length];
-        const du = nextU.theta + (i + 1 === a.length ? tau : 0) - v.theta;
-        const dv = nextV.theta + (j + 1 === b.length ? tau : 0) - u.theta;
-        if (j === b.length || (i < a.length && du < dv)) {
-          keep.push(u.i, nextU.i, v.i);
-          i++;
-        } else {
-          keep.push(u.i, nextV.i, v.i);
-          j++;
-        }
-      }
-    }
     let bottom = boundary(loops[0]);
     for (const [h] of profile) {
       if (h <= low || h >= kneeCut) continue;
@@ -230,16 +210,40 @@ function bridge(points, indices, body, low) {
           theta,
         );
       });
-      connect(bottom, ring);
+      connectRings(keep, bottom, ring);
       bottom = ring;
     }
-    connect(bottom, boundary(loops[1]));
+    connectRings(keep, bottom, boundary(loops[1]));
   }
   if (loops.some((loop) => loop.size)) throw Error('Unexpected extra leg contours');
   return keep;
 }
 
-function freeStrip(covered) {
+// Stitch contours of unequal length by advancing the nearer next edge.
+// Legs run upwards and arms downwards, so the latter reverse their winding.
+export function connectRings(dst, a, b, reverse = false) {
+  const tau = 2 * Math.PI;
+  const emit = (x, y, z) => (reverse ? dst.push(x, z, y) : dst.push(x, y, z));
+  let i = 0,
+    j = 0;
+  while (i < a.length || j < b.length) {
+    const u = a[i % a.length],
+      v = b[j % b.length];
+    const nextU = a[(i + 1) % a.length],
+      nextV = b[(j + 1) % b.length];
+    const du = nextU.theta + (i + 1 === a.length ? tau : 0) - v.theta;
+    const dv = nextV.theta + (j + 1 === b.length ? tau : 0) - u.theta;
+    if (j === b.length || (i < a.length && du < dv)) {
+      emit(u.i, nextU.i, v.i);
+      i++;
+    } else {
+      emit(u.i, nextV.i, v.i);
+      j++;
+    }
+  }
+}
+
+export function freeStrip(covered) {
   const columns = new Uint16Array(2048);
   for (let y = 0; y < 2048; y++) {
     let width = 0;
