@@ -1,0 +1,42 @@
+{
+  "name": "fangetennis",
+  "private": true,
+  "version": "10.0.6",
+  "type": "module",
+  "description": "热浪网球 · 热浪巡回赛",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build",
+    "check": "npm run typecheck && npm test && npm run build && npm run build:server",
+    "wx": "node tools/build-wx.mjs",
+    "test:wx": "node tools/verify-wx.mjs",
+    "lan": "npm run build && npm run build:server && node dist-server/tennis.cjs",
+    "models": "node tools/export.mjs",
+    "portraits": "node tools/render-players.mjs",
+    "verify": "node tools/verify.mjs",
+    "balance": "node tools/league.mjs",
+    "studio": "vite build --mode studio",
+    "build:server": "node tools/build-server.mjs",
+    "verify:online": "node tools/verify-online.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "three": "0.162.0",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/three": "0.162.0",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.24.0",
+    "playwright": "1.62.1",
+    "prettier": "3.6.2",
+    "sharp": "0.34.5",
+    "typescript": "5.6.3",
+    "vite": "5.4.21",
+    "vite-plugin-singlefile": "2.0.3",
+    "vitest": "2.1.9"
+  }
+}

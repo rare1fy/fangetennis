@@ -1,0 +1,21 @@
+import { readFile } from 'node:fs/promises';
+import sharp from 'sharp';
+
+// Keep small, flat-colour kits lossless. Dense painted maps retain their
+// original resolution and full chroma detail in both distribution builds.
+export async function jerseyAsset(path) {
+  const buffer = await readFile(path);
+  if (buffer.length <= 1.35 * 1048576) return { buffer, extension: 'png', mime: 'image/png' };
+  const jpeg = await sharp(buffer)
+    .jpeg({ quality: 94, mozjpeg: true, chromaSubsampling: '4:4:4' })
+    .toBuffer();
+  return { buffer: jpeg, extension: 'jpg', mime: 'image/jpeg' };
+}
+
+// Keep these paths deterministic across partial builds. All the packages
+// have already loaded by the time the renderer requests a jersey.
+export const nativeJersey = (id, extension) => {
+  const group = id < 6 ? 'kits' : ['kits', 'book', 'prize', 'defeat', 'looks', 'players'][id - 12];
+  if (!group) throw Error('Unknown outfit ' + id);
+  return group + '/' + id + '.' + extension;
+};

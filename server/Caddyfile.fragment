@@ -1,0 +1,10 @@
+    redir /fangetennis /fangetennis/ 308
+    handle_path /fangetennis/* {
+        header {
+            Referrer-Policy "no-referrer"
+            Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data: blob:; connect-src 'self' data: blob: wss://save.sanplay.asia; worker-src blob:; base-uri 'none'; form-action 'none'"
+        }
+        reverse_proxy 127.0.0.1:18867 {
+            header_up X-Real-IP {remote_host}
+        }
+    }

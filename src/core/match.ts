@@ -1,0 +1,1431 @@
+import {
+  make10,
+  events,
+  names,
+  boxes10,
+  ranks10,
+  itemName,
+  mins10,
+  clamp,
+  pairs,
+  choice,
+  tracks,
+  upgrades,
+  rows,
+  diveBase,
+} from './data';
+
+import * as catalog from './data';
+import { fire } from './shot';
+import { advance, contactZone } from './movement';
+import { tempo, ultimateDelta } from './tempo';
+import type {
+  Ball,
+  Growth,
+  SaveStore,
+  AudioBus,
+  RoomStatus,
+  Grade,
+  Callout,
+  Spark,
+  Impact,
+  SwingState,
+  Tour,
+} from './types';
+
+// A match owns all mutable simulation state. A server creates a separate instance per room.
+export class Match {
+  readonly names = catalog.names;
+  readonly colors = catalog.colors;
+  readonly role = catalog.role;
+  readonly playStyles = catalog.playStyles;
+  readonly stats97 = catalog.stats97;
+  readonly gifts97 = catalog.gifts97;
+  readonly kit = catalog.kit;
+  readonly upgrades = catalog.upgrades;
+  readonly quick97 = catalog.quick97;
+  readonly ult = catalog.ult;
+  readonly netArts = catalog.netArts;
+  readonly diveRules = catalog.diveRules;
+  readonly rows = catalog.rows;
+  readonly events = catalog.events;
+  readonly levels10 = catalog.levels10;
+  readonly pairs = catalog.pairs;
+  readonly mentorEffects = catalog.mentorEffects;
+  readonly awakenNames = catalog.awakenNames;
+  readonly diveBase = catalog.diveBase;
+  readonly palette = catalog.palette;
+  readonly fxColors = catalog.fxColors;
+  training = -1;
+  hero = 0;
+  mode: string = '';
+  follow = false;
+  x = 0;
+  z = 9;
+  cx = 0;
+  cz = 0;
+  joy: number[] = null;
+  time = 0;
+  lock = false;
+  tour: Tour = this.fresh10();
+  disk10 = true;
+  demo10 = -1;
+  part10 = 0;
+  sel10 = 0;
+  eq10: { r: number; two: number; three: number; p: number[] } = null;
+  iceWall = [false, false];
+  plan: number[];
+  aiZ = 9;
+  wards = [false, false];
+  used = [0, 0];
+  sound = true;
+  forms = ['Drive', 'Drive'];
+  sparks: Spark[] = [];
+  aiSpeed = 0;
+  netTime = 0;
+  netRush = false;
+  danger = false;
+  energy = [0, 0];
+  chain = [0, 0];
+  fusionTurn = [0, 0];
+  hitstop = 0;
+  focus: {
+    time: number;
+    elapsed: number;
+    banner: number;
+    px: number;
+    pz: number;
+    id: number;
+    [key: string]: any;
+  } = null;
+  ace = false;
+  stat: {
+    perfect: number;
+    net: number;
+    lobs: number;
+    ult: number;
+    fused: number;
+    longest: number;
+  };
+  lastDrop = -100;
+  streak = [0, 0];
+  aiIntent = '';
+  extraFX: Impact[] = [];
+  movingX = 0;
+  lastMark: {
+    x: number;
+    z: number;
+    color: string;
+    kind: number;
+    pair: string;
+  } = null;
+  score: number[];
+  stage: number;
+  phase: string;
+  finalPoint = false;
+  delay: number;
+  ball: Ball;
+  ai: number;
+  turns: number;
+  hits: number[];
+  mods: number[][];
+  round: number;
+  notice: string;
+  flash: { t: number; text: string; x?: number; z?: number; perfect?: boolean };
+  strokes: number[];
+  trail: number[][] = [];
+  eventId = -1;
+  growth: Growth[] = [];
+  versus = false;
+  rival = 0;
+  secondInput = [0, 0];
+  stagger = [0, 0];
+  nearTime = 0;
+  otherGrade: Grade = null;
+  firstServe = 0;
+  soloRival = 1;
+  draws: Record<string, { pool: number[]; last?: number }> = {};
+  lastCut = -10;
+  rating: number[];
+  dive: number[];
+  fall: number[];
+  grade: Grade;
+  lastWin: number;
+  tries: boolean[];
+  qualityMode = '自动';
+  rescue = [0, 0];
+  calls: Callout[][] = [[], []];
+  swings: SwingState[] = [null, null];
+  keys: Record<string, number> = {};
+  readonly stickRadius = 58;
+  private stickPeak: {
+    joy: number[];
+    x: number;
+    y: number;
+    radius: number;
+  } | null = null;
+  net: boolean = false;
+  motionOK = true;
+  private motionOverride?: boolean;
+  GEAR_CHESTS_ENABLED = false;
+  reward = '';
+  records = [0, 0, 0];
+  lan: RoomStatus = { status: 'menu' };
+  audio: AudioBus;
+  store: SaveStore;
+  constructor(store?: SaveStore, audio?: AudioBus, enableEquipment = false) {
+    this.store = store;
+    this.audio = audio;
+    this.GEAR_CHESTS_ENABLED = enableEquipment;
+    if (store) {
+      try {
+        const old = JSON.parse(store.readStore('tour10') || 'null');
+        if (
+          old?.bag?.length === 48 &&
+          ['elo', 'mp', 'wins', 'games', 'slots'].every((k) => Array.isArray(old[k]) && old[k].length === 6)
+        ) {
+          Object.assign(this.tour, old);
+          // Old saves only kept seasonal games and lifetime wins. Migrate before a season rolls over.
+          const counter = (n: number) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
+          this.tour.appearances = old.games.map((n, i) =>
+            Math.max(counter(n), counter(old.wins[i]), counter(old.appearances?.[i])),
+          );
+          this.tour.perfect = old.games.map((_, i) => counter(old.perfect?.[i]));
+        }
+        const records = JSON.parse(store.readStore('sun8') || 'null');
+        if (Array.isArray(records) && records.length === 3 && records.every(Number.isFinite))
+          this.records = records;
+        const prefs = JSON.parse(store.readStore('heat95') || '{}');
+        if (typeof prefs.sound === 'boolean') this.sound = prefs.sound;
+        if (typeof prefs.follow === 'boolean') this.follow = prefs.follow;
+        if (typeof prefs.motion === 'boolean') this.motionOK = this.motionOverride = prefs.motion;
+        if (['自动', '流畅', '高清'].includes(prefs.quality)) this.qualityMode = prefs.quality;
+      } catch {
+        this.disk10 = false;
+      }
+    }
+    this.audio?.setEnabled(this.sound);
+    this.home();
+  }
+  fire(who: number, quality: number, offset: number, serve = false) {
+    fire(this, who, quality, offset, serve);
+  }
+  advance(dt: number, dx: number, dz: number) {
+    if (this.audio && this.sound) {
+      if (this.phase === 'ready') this.serveSounds(this.delay, this.delay - dt, this.ball.to);
+      if (this.phase === 'live') this.landingSounds(this.time - dt, this);
+    }
+    advance(this, dt, dx, dz);
+  }
+  contactZone(side = 0) {
+    return contactZone(this, side);
+  }
+  fresh10() {
+    return {
+      cash: 1000,
+      mat: 24,
+      bag: make10(48, (i) => ({
+        q: (i < 24 && i % 4 === 0) || (i >= 24 && i < 27) ? 0 : -1,
+        l: 1,
+        f: 0,
+      })),
+      slots: make10(6, (i) => [4 * i, 24, 25, 26]),
+      box: [],
+      elo: Array(6).fill(1000),
+      games: Array(6).fill(0),
+      appearances: Array(6).fill(0),
+      perfect: Array(6).fill(0),
+      mp: Array(6).fill(0),
+      wins: Array(6).fill(0),
+      best: 0,
+      pity: 0,
+      ads: 0,
+      day: 0,
+      wish: 1,
+      set: 1,
+      history: [],
+      recent: [],
+      start: Date.now(),
+      tickets: 8,
+    };
+  }
+  save10() {
+    try {
+      this.store?.writeStore('tour10', JSON.stringify(this.tour));
+    } catch {
+      this.disk10 = false;
+    }
+  }
+  rank10 = () =>
+    Math.round(
+      [...this.tour.elo]
+        .sort((a, b) => b - a)
+        .reduce((s, v, i) => s + v * [0.35, 0.25, 0.15, 0.1, 0.08, 0.07][i], 0),
+    );
+  season10() {
+    const now = Date.now(),
+      day = Math.floor(now / 86400000);
+    if (day !== this.tour.day) {
+      this.tour.day = day;
+      this.tour.ads = 0;
+      this.tour.bonus = 0;
+      this.tour.free = 0;
+      this.tour.boost = 0;
+      this.tour.refresh = 0;
+    }
+    if (now - this.tour.start >= 2419200000) {
+      this.tour.history.unshift(this.rank10());
+      this.tour.elo = this.tour.elo.map((v) => Math.round(1000 + 0.7 * (v - 1000)));
+      this.tour.games.fill(0);
+      this.tour.start = now;
+    }
+  }
+  rand10(weights) {
+    let v = Math.random() * weights.reduce((a, b) => a + b);
+    return weights.findIndex((w) => (v -= w) < 0);
+  }
+  award10(win) {
+    if (this.training >= 0 || this.versus || this.net) return '';
+    if (this.demo10 >= 0) return '事件试玩 · ' + events[this.demo10][0] + ' · 本场不计分';
+    this.season10();
+    const old = this.rank10(),
+      v = this.tour.elo[this.hero],
+      s = 1 / (1 + 10 ** ((1000 - v) / 400)),
+      delta = Math.round((this.tour.games[this.hero] < 10 ? 48 : v >= 1900 ? 24 : 32) * (Number(win) - s));
+    this.tour.elo[this.hero] += delta;
+    this.tour.games[this.hero]++;
+    this.tour.appearances[this.hero]++;
+    this.tour.perfect[this.hero] += this.stat.perfect;
+    this.tour.wins[this.hero] += Number(win);
+    this.tour.best = Math.max(this.tour.best, this.stat.longest || 0);
+    const xp = (win ? 30 : 12) + Math.min(15, this.stat.perfect),
+      coins = win ? 120 : 50;
+    this.tour.mp[this.hero] += xp;
+    if (!this.GEAR_CHESTS_ENABLED) {
+      this.save10();
+      return (
+        '' +
+        names[this.hero] +
+        ' ' +
+        (delta > 0 ? '+' : '') +
+        delta +
+        '　综合 ' +
+        old +
+        ' → ' +
+        this.rank10() +
+        '　熟练 +' +
+        xp
+      );
+    }
+    this.tour.cash += coins;
+    this.tour.tickets += win ? 2 : 1;
+    let loot = '再接再厉';
+    if (win) {
+      if (this.tour.box.length === 4) {
+        this.tour.cash += 60;
+        loot = '满箱 +60 金币';
+      } else {
+        const type = this.rand10([45, 32, 17, 5, 1]);
+        this.tour.box.push({ type, end: 0 });
+        loot = boxes10[type] + '宝箱';
+      }
+    }
+    this.save10();
+    return (
+      '' +
+      names[this.hero] +
+      ' ' +
+      (delta > 0 ? '+' : '') +
+      delta +
+      '　综合 ' +
+      old +
+      ' → ' +
+      this.rank10() +
+      '　熟练 +' +
+      xp +
+      ' · 金币 +' +
+      coins +
+      '　' +
+      loot
+    );
+  }
+  get10(i, q) {
+    if (!this.GEAR_CHESTS_ENABLED) return;
+    const b = this.tour.bag[i],
+      dup = b.q >= q;
+    if (dup) b.f += [2, 6, 16, 40][q];
+    else b.q = q;
+    return ranks10[q] + ' ' + itemName(i) + (dup ? ' 碎片 +' + [2, 6, 16, 40][q] : ' NEW');
+  }
+  box10(i, skip = false) {
+    if (!this.GEAR_CHESTS_ENABLED) return;
+    const b = this.tour.box[i],
+      t = b.type,
+      now = Date.now();
+    if (!b.end) {
+      if (this.tour.box.some((x) => x.end > now)) return '已有宝箱正在开启';
+      b.end = now + mins10[t] * 60000;
+    } else if (b.end > now) {
+      this.season10();
+      if (!skip || this.tour.ads >= 8) return '今日加速次数已用完';
+      this.tour.ads++;
+      b.end -= 1800000;
+    } else {
+      const cash = [80, 180, 350, 800, 1800][t] + Math.floor(Math.random() * [41, 81, 251, 401, 701][t]);
+      this.tour.cash += cash;
+      this.tour.mat += 3 * (t + 1);
+      this.tour.box.splice(i, 1);
+      this.tour.pity++;
+      let html = '金币 +' + cash + '　材料 +' + 3 * (t + 1),
+        top = -1;
+      for (let j = 0; j <= t; j++) {
+        let q = this.rand10(
+          [
+            [88, 11, 1, 0],
+            [65, 30, 4.8, 0.2],
+            [35, 48, 16, 1],
+            [10, 50, 35, 5],
+            [0, 25, 60, 15],
+          ][t],
+        );
+        if (j === t && top < Math.max(t - 1, this.tour.pity >= 40 ? 3 : 0))
+          q = Math.max(q, t - 1, this.tour.pity >= 40 ? 3 : 0);
+        top = Math.max(top, q);
+        const id =
+          Math.random() < 0.35
+            ? Math.random() < 0.25
+              ? this.tour.wish
+              : Math.floor(Math.random() * 24)
+            : 24 +
+              (Math.random() < 0.25 ? this.tour.set : Math.floor(Math.random() * 8)) * 3 +
+              Math.floor(Math.random() * 3);
+        html += this.get10(id, q);
+      }
+      if (top === 3) this.tour.pity = 0;
+      this.save10();
+      return html;
+    }
+    this.save10();
+  }
+  inspect10(p, id = this.tour.slots[this.hero][p]) {
+    if (!this.GEAR_CHESTS_ENABLED) return;
+    this.part10 = p;
+    this.sel10 = id;
+  }
+  cost10(b) {
+    const n = Math.floor(b.l / 5);
+    return [[100, 250, 500, 900][n], [2, 4, 7, 12][n]];
+  }
+  act10(a) {
+    if (!this.GEAR_CHESTS_ENABLED) return;
+    const i = this.sel10,
+      b = this.tour.bag[i],
+      u = this.tour.slots[this.hero],
+      need = [10, 30, 80][b.q],
+      cap = 5 * (1 + b.q),
+      [c, m] = this.cost10(b);
+    let msg = '';
+    if (a === 'wish') {
+      if (i < 24) this.tour.wish = i;
+      else this.tour.set = Math.floor((i - 24) / 3);
+      msg = '心愿已更新';
+    } else if (a === 'buy' && b.q < 0) {
+      if (this.tour.tickets < 8) msg = '需要 8 张兑换券，胜利 +2，落败 +1';
+      else {
+        this.tour.tickets -= 8;
+        b.q = 0;
+      }
+    } else if (b.q < 0) return;
+    else if (a === 'equip') {
+      u[this.part10] = i;
+      msg = '已装备 · ' + itemName(i);
+    } else if (a === 'up' && b.l < cap) {
+      if (this.tour.cash < c || this.tour.mat < m) msg = '金币或材料不足';
+      else {
+        this.tour.cash -= c;
+        this.tour.mat -= m;
+        b.l++;
+        this.playCue('upgrade');
+        msg = '强化成功　Lv.' + b.l;
+      }
+    } else if (a === 'grade' && b.q < 3) {
+      if (b.f < need) msg = '重复装备转为碎片';
+      else {
+        b.f -= need;
+        b.q++;
+        msg = '升品成功';
+      }
+    } else if (a === 'reset' && b.l > 1) {
+      while (b.l > 1) {
+        b.l--;
+        let [v, w] = this.cost10(b);
+        this.tour.cash += v * 0.9;
+        this.tour.mat += w;
+      }
+      msg = '返还 90% 金币及全部材料';
+    }
+    this.save10();
+    return msg;
+  }
+  power10(i) {
+    const b = this.tour.bag[i];
+    return 0.28 + 0.024 * b.l + 0.08 * b.q;
+  }
+  equip10() {
+    const u = this.tour.slots[this.hero],
+      a = u.slice(1).map((i) => Math.floor((i - 24) / 3)),
+      s = a.find((i) => a.filter((j) => j === i).length >= 2);
+    return {
+      r: u[0],
+      two: s,
+      three: a.every((i) => i === s) ? s : -1,
+      p: u.map((i) => this.power10(i)),
+    };
+  }
+  strike10(k, q, d, p, old, guard, mirror) {
+    const e = k ? null : this.eq10,
+      t = e?.three,
+      r = e?.r;
+    d.combo10 = q === 2 ? (d.combo10 || 0) + 1 : 0;
+    const n = d.combo10,
+      enemy = this.growth[1 - k],
+      side = Math.sign(p.tx || 1),
+      save = this.time === this.dive[k];
+    if (d.slide10 > this.time && q === 2) {
+      p.jet10 = 0.16;
+      this.energy[k] = Math.min(4, this.energy[k] + 0.25);
+      this.callout(k, '滑铲反击', '加速', 1);
+    }
+    if (this.eventId === 8 && p.finisher < 0 && Math.abs(p.sx + p.tx) < 7)
+      p.jet10 = p.element === 1 || p.mix === 1 ? 0.1 : 0.18;
+    if (this.eventId === 11 && this.turns >= 8 && p.finisher < 0) p.jet10 = 0.08;
+    if (this.eventId === 6 && p.finisher !== 1) p.wind10 = Math.sin(this.time * 1.5) * 1.12;
+    if (!e) {
+      return;
+    }
+    if (p.finisher < 0) p.duration = Math.max(Math.min(p.duration, 0.42), p.duration / (1 + 0.02 * e.p[0]));
+    p.r10 = r;
+    p.t10 = t;
+    p.boostPush = Math.min(0.15, (e.two === 0 ? 0.05 : 0) + (r === 0 ? 0.12 : 0));
+    if (t === 0 && q === 2 && d.arm10 && this.time > (d.cd10 || 0)) {
+      p.smash10 = true;
+      d.arm10 = false;
+      d.cd10 = this.time + 8;
+    }
+    if (t === 1 && n === 2 && this.time > (d.cd10 || 0)) {
+      d.next10 = true;
+      d.cd10 = this.time + 6;
+    } else if (d.next10) {
+      p.jet10 = 0.16;
+      d.next10 = false;
+      d.dashBack = this.time + 0.45;
+    }
+    if (t === 2 && save) {
+      p.sliceX = side * 0.45;
+      d.dashBack = this.time + 0.45;
+    }
+    if (t === 3 && Math.abs(this.ai - (d.pos10 ?? this.ai)) > 6) p.s10 = true;
+    d.pos10 = this.ai;
+    if ((t === 5 && n === 3) || r === 20) d.read10 = this.time + 1.5;
+    if ((t === 7 && this.ignition() && n === 3) || (r === 21 && mirror))
+      this.energy[k] = Math.min(4, this.energy[k] + 0.5);
+    if (
+      r === 4 ||
+      (r === 6 && n === 3) ||
+      (r === 7 && old.finisher >= 0 && q === 2) ||
+      (r === 11 && old.speed >= 16 && q === 2)
+    )
+      p.jet10 = Math.max(p.jet10 || 0, r === 4 ? 0.1 : 0.2);
+    if (r === 5 && save) d.dashBack = this.time + 0.68;
+    if (r === 8 && p.iceCut) p.iceCut = p.iceFast ? 0.29 : 0.64;
+    if (r === 9 || r === 15) p.sliceX = clamp((p.sliceX || 0) + (r === 9 ? 0.35 : -0.4) * side, -1.25, 1.25);
+    if (r === 10 && save) d.save10 = this.time + 4;
+    p.spin *= Math.min(1.15, 1 + (r === 12 ? 0.12 : 0) + (e.two === 3 ? 0.06 : 0));
+    if (r === 13 && q === 2) p.s10 = true;
+    if (r === 17) p.fakeDepth = Math.sign(p.tz) * (Math.abs(p.tz) < 6 ? 10 : 3);
+    if (r === 19 && p.dest)
+      p.cutLane = [0, 1, 2]
+        .filter((i) => i !== p.lane)
+        .sort((i, j) => Math.abs(p.dest[j] - this.ai) - Math.abs(p.dest[i] - this.ai))[0];
+    if (e.two === 4 && p.reveal && p.duration > 0.5) p.reveal = Math.min(0.78, p.reveal + 0.03 / p.duration);
+    if (
+      p.finisher < 0 &&
+      !p.dest &&
+      !p.fakeTarget &&
+      ((r === 22 && q === 2) || (r === 23 && side * this.ai < 0 && this.turns > 4))
+    )
+      p.tx = side * Math.min(5.6, Math.abs(p.tx) + 0.28);
+  }
+  pace10(k, d) {
+    let v = 1;
+    if (this.eventId === 7 && Math.abs(k ? this.ai : this.x) > 4 && this.time % 10 < 4) v += 0.12;
+    if (!k && this.eq10) {
+      const e = this.eq10;
+      v += Math.min(0.05, (e.r === 14 ? 0 : e.p[2] * 0.02) + (e.two === 7 && this.turns >= 10 ? 0.03 : 0));
+      if (this.ball.age < 0.22) v += Math.min(0.08, (e.r === 5 ? 0.06 : 0) + (e.two === 1 ? 0.04 : 0));
+      if (e.r === 3 && this.growth[1].scars >= 0.15 && this.ball.to === 1) v += 0.06;
+    }
+    return v;
+  }
+  zone10() {
+    const e = this.eq10;
+    return e
+      ? 1 +
+          Math.min(
+            0.06,
+            e.p[3] * 0.02 +
+              (e.two === 5 ? 0.03 : 0) +
+              (e.three === 6 && this.score[1] - this.score[0] >= 3 ? 0.03 : 0),
+          )
+      : 1;
+  }
+  eventStep10(dt) {
+    if (this.eventId !== 5) return;
+    for (let k = 0; k < 2; k++) {
+      const d = this.growth[k],
+        px = k ? this.ai : this.x,
+        pz = k ? this.aiZ : this.z;
+      if (
+        !d.peel &&
+        this.time >= d.wait10 &&
+        this.ball.finisher < 0 &&
+        this.time - this.dive[k] > 1 &&
+        this.time - this.fall[k] > 1
+      ) {
+        d.peel = { x: px > 0 ? -1.95 : 1.95, z: 7.5, at: this.time + 1.2 };
+        this.playCue('peel');
+      }
+      const b = d.peel;
+      if (b && this.time > b.at) {
+        const hit =
+          this.time <= b.at + 5 &&
+          this.time - this.dive[k] > 1 &&
+          this.time - this.fall[k] > 1 &&
+          Math.hypot(px - b.x, pz - b.z) < 0.88 &&
+          this.ball.finisher < 0 &&
+          d.push <= 0;
+        if (hit || this.time > b.at + 5) {
+          d.peel = null;
+          d.wait10 = this.time + (this.round >= 18 ? 8 : 4);
+        }
+        if (hit) {
+          d.slide10 = this.time + 0.32;
+          d.dir10 = Math.sign(d.vx || -px);
+          this.playCue('slip');
+          this.callout(k, '香蕉滑步', '完美可反击', 3);
+        }
+      }
+      if (this.time < d.slide10) {
+        const next = clamp(px + (d.dir10 * dt * 5 * (d.slide10 - this.time)) / 0.32, -7.2, 7.2);
+        if (k) this.ai = next;
+        else this.x = next;
+      }
+    }
+  }
+
+  burst(a, b, h, col, size) {
+    this.sparks.push({ a, b, h, col, size, time: this.time });
+  }
+  matchPoint() {
+    return this.training < 0 && Math.max(...this.score) >= 10 && this.score[0] !== this.score[1];
+  }
+  // Both hosts consume the same wall-clock slice. Only portrait timing and
+  // hitstop run during a freeze; all gameplay receives the same scaled delta.
+  matchDelta(dt: number) {
+    if (this.phase !== 'live') return dt;
+    const p = this.ball;
+    const realAge = p.realAge ?? 0;
+    p.realAge = realAge + dt;
+    if (this.focus) this.focus.elapsed += dt;
+    if (this.hitstop > 0) {
+      const held = Math.min(dt, this.hitstop);
+      this.hitstop -= held;
+      if (this.hitstop < 1e-10) this.hitstop = 0;
+      dt -= held;
+    }
+    if (!dt || !p.slowSpan) return dt;
+    if (p.force === 4) return ultimateDelta(Math.max(0, realAge - (p.stop ?? 0)), dt, p.slowSpan);
+    if (p.age >= p.slowSpan) return dt;
+    const f = p.age / p.slowSpan;
+    return dt * (1 - 0.36 * (1 - f) * (1 - f));
+  }
+  impact(who, type, col) {
+    this.extraFX.push({
+      time: this.time,
+      x: this.ball.x,
+      z: this.ball.z,
+      h: this.ball.h,
+      col,
+      r: type === 2 ? 2 : 1.06,
+    });
+  }
+  record() {
+    if (this.training >= 9) return;
+    this.records[0]++;
+    this.records[1] += Number(this.score[0] > this.score[1]);
+    this.records[2] += this.stat.perfect;
+    try {
+      this.store?.writeStore('sun8', JSON.stringify(this.records));
+    } catch {
+      this.disk10 = false;
+    }
+  }
+  duoKey = (k, d = this.growth[k]) => '' + (k ? this.opponent() : this.hero) + d.perks[0];
+  settleMentor(k, winner) {
+    const d = this.growth[k],
+      count = this.round + 1;
+    if (this.training >= 0 || d.level === 2) return;
+    this.rating[k] = Math.min(
+      150,
+      this.rating[k] + Math.min(22, 15 + 3 * Number(k === winner) + d.earned + 2 * Number(this.hot())),
+    );
+    if (count >= 6) this.rating[k] = Math.max(90, this.rating[k]);
+    if (count >= 9) this.rating[k] = 150;
+    if (count >= 5 && !d.level && this.rating[k] >= 90) {
+      const id = this.drawBag('mentor' + k, k ? this.opponent() : this.hero);
+      d.perks = [id];
+      d.joined = [this.time];
+      d.level = 1;
+    } else if (count >= 8 && d.level === 1 && this.rating[k] >= 150) d.level = 2;
+    else return;
+    d.promoted = this.time;
+    d.pulse = this.time;
+    const mentor = d.perks[0];
+    this.callout(
+      k,
+      pairs[this.duoKey(k)][d.level - 1],
+      names[mentor] + (d.level === 2 ? ' · 合体' : ' · 入席'),
+      mentor,
+      true,
+    );
+    if (!k) this.playCue('mentor');
+  }
+
+  startGrowth() {
+    this.eq10 = this.GEAR_CHESTS_ENABLED && this.training < 0 && !this.versus ? this.equip10() : null;
+    const pool10 = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12].filter((i) => !this.tour.recent.includes(i));
+    this.eventId = this.training < 0 ? choice(pool10) : -1;
+    if (this.training < 0 && !this.versus && this.demo10 >= 0) this.eventId = this.demo10;
+    else if (this.training < 0 && !this.versus) {
+      this.tour.recent = [this.eventId, ...this.tour.recent.slice(0, 2)];
+      this.save10();
+    }
+    this.growth = [0, 1].map(() => ({
+      meter: 0,
+      cd: 0,
+      burn: 0,
+      scars: 0,
+      addedHeat: 0,
+      joined: [],
+      level: 0,
+      perks: [],
+      weights: Array(6).fill(0),
+      perfect: 0,
+      flow: 0,
+      timer: 0,
+      flows: 0,
+      fused: 0,
+    }));
+  }
+  hasGift = (k, n) => this.growth[k].perks.includes([0, 1, 2, 5][[0, 2, 5, 6].indexOf(n)]);
+  buildMomentum(k, quality, front, p) {
+    if (this.training >= 0) return;
+    let d = this.growth[k],
+      w = d.weights,
+      behind = this.score[1 - k] > this.score[k];
+    w[0] += p.h > 1.8 ? 4 : quality === 2 ? 1.7 : 0.38;
+    w[1] += Math.min(4, (p.travel || 0) * 0.72);
+    w[2] += this.time === this.dive[k] ? 7 : quality === 0 ? 3 : this.turns >= 5 ? 2 : 1;
+    w[5] += quality === 2 ? (p.loaded ? 6 : 3) : 0;
+    w[4] += front ? 6 : 0;
+    w[3] += Math.abs((d.prev || 0) - p.x);
+    d.prev = p.x;
+
+    d.perfect = quality === 2 ? d.perfect + 1 : 0;
+    if (d.perfect >= 3) {
+      d.flow = 6;
+      d.perfect = 0;
+      d.flows++;
+      d.timer = 0;
+      this.callout(k, '心流', '连续完美 ×3', 5, true);
+      if (!k) this.playCue('flow');
+    }
+    d.earned = Math.min(7, d.earned + (quality === 2 ? 2 : 0) + (this.dive[k] === this.time ? 3 : 0));
+  }
+  opponent = () => (this.versus ? this.rival : this.soloRival);
+  drawBag(role, own) {
+    const key = 'tennis91:' + role + own;
+    let b = this.draws[key];
+    if (!b && !this.versus)
+      try {
+        b = JSON.parse(this.store?.readStore(key));
+      } catch {}
+    if (
+      !Array.isArray(b?.pool) ||
+      !b.pool.length ||
+      b.pool.some((i) => !Number.isInteger(i) || i === own || i < 0 || i > 5)
+    ) {
+      const pool = [0, 1, 2, 3, 4, 5].filter((i) => i !== own);
+      for (let i = 4; i; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      if (pool[4] === b?.last) [pool[4], pool[0]] = [pool[0], pool[4]];
+      b = { pool };
+    }
+    b.last = b.pool.pop();
+    this.draws[key] = b;
+    if (!this.versus)
+      try {
+        this.store?.writeStore(key, JSON.stringify(b));
+      } catch {}
+    return b.last;
+  }
+  play(start = true) {
+    if (start) {
+      this.lastCut = -10;
+      this.reward = '';
+      this.muteStage();
+      this.unmuteStage();
+      this.playCue('entry');
+    } else {
+      this.unmuteStage();
+      this.playCue('resume');
+      if (this.sound && this.ball?.force === 4 && this.hitstop > 0)
+        this.audio?.strike(4, this.turns, this.hitstop, this.ball);
+    }
+    this.reset('play');
+    if (start) {
+      if (!this.versus) this.soloRival = this.drawBag('rival', this.hero);
+      this.startGrowth();
+      this.rating = [0, 0];
+      this.streak = [0, 0];
+      this.lastWin = -1;
+      this.energy = [0, 0];
+      this.fusionTurn = [0, 0];
+      this.stat = { perfect: 0, net: 0, lobs: 0, ult: 0, fused: 0, longest: 0 };
+      this.plan = choice(tracks);
+      this.used = [0, 0];
+      this.score = [0, 0];
+      this.stage = 0;
+      this.hits = [0, 0];
+      this.mods = [[], []];
+      this.time = 0;
+      this.cx = this.cz = 0;
+      this.ready();
+    }
+  }
+  ignition() {
+    return this.training >= 0 || this.round < 12 ? 0 : this.round >= 20 ? 3 : this.round >= 18 ? 2 : 1;
+  }
+  ready() {
+    for (const d of this.growth)
+      Object.assign(d, {
+        links: 0,
+        primed: false,
+        relay: false,
+        spent: false,
+        trace: [],
+        starUntil: 0,
+        phantomUntil: 0,
+        recoverUntil: 0,
+        precisionUntil: 0,
+        precisionGain: 0,
+        vz: 0,
+        sidePush: 0,
+        cutNext: false,
+        dashBack: 0,
+        insight: false,
+        burn: 0,
+        addedHeat: 0,
+        push: 0,
+        recoil: null,
+        vx: 0,
+        earned: 0,
+        cd: 0,
+        hotAt: -10,
+        prev: 0,
+      });
+    this.stagger = [-1, -1];
+    this.otherGrade = null;
+    this.nearTime = 0;
+    this.rescue = [0, 0];
+    this.calls = [[], []];
+    this.swings = [null, null];
+    this.dive = [-10, -10];
+    this.fall = [-10, -10];
+    this.tries = [false, false];
+    this.grade = null;
+    this.netTime = 0;
+    this.netRush = false;
+    this.danger = false;
+    this.lastDrop = -100;
+    this.lastMark = null;
+    this.extraFX = [];
+    this.chain = [0, 0];
+    this.focus = null;
+    this.hitstop = 0;
+    this.ace = this.matchPoint();
+    this.aiIntent = '';
+    this.aiZ = 9;
+    this.wards = this.mods.map((m) => m.includes(4));
+    this.iceWall = [false, false];
+    this.round = this.score[0] + this.score[1];
+    this.x = this.ai = 0;
+    this.z = 9;
+    this.turns = 0;
+    this.phase = 'ready';
+    this.finalPoint = false;
+    this.delay = this.round === 0 ? tempo.opening : tempo.serve;
+    this.trail = [];
+    this.strokes = [-10, -10];
+    this.flash = null;
+    this.sparks = [];
+    this.aiSpeed = 0;
+    if (this.ignition() === 3) {
+      this.energy = [1, 1];
+      this.eventId = 4;
+    }
+    this.growth.forEach((d, i) =>
+      Object.assign(d, {
+        target10: (this.round % 2 ? 1 : -1) * (i ? -3 : 3),
+        peel: null,
+        wait10: this.time + (this.round >= 6 ? 2.4 : 4),
+        slide10: 0,
+        combo10: 0,
+        arm10: false,
+        next10: false,
+        pos10: null,
+        read10: 0,
+        save10: 0,
+      }),
+    );
+    let side = this.round >= 20 ? this.round % 2 : Math.floor(this.round / 2) % 2;
+    if (this.versus) side ^= this.firstServe;
+    if (this.training >= 9) {
+      side = 1;
+      this.delay = tempo.practice;
+    }
+    this.ball = {
+      x: side ? 0.66 : -0.66,
+      z: side ? -9 : 9,
+      h: 1.02,
+      to: 1 - side,
+      tx: 0,
+      tz: 0,
+    };
+    if (this.training >= 9) {
+      this.say(upgrades[this.training][1]);
+      return;
+    }
+    this.say((side ? '对方' : '我方') + '发球 · 拖动或按方向键移动');
+  }
+  callout(side, name, detail = '', kind = -1, ultimate = false, guest = -1) {
+    const list = this.calls[side];
+    let icon = upgrades.findIndex((u) => u[0] === name);
+    if (icon < 0 && kind >= 0) icon = rows[kind][ultimate ? 5 : 0];
+    list.push({ name, detail, t: this.time, kind, ultimate, icon, guest });
+  }
+  // Heat is stored on the receiver for one match. Point resets only clear the gain budget.
+  takeHeat(d, p, quality, guard) {
+    if (this.training >= 0 || quality === 2 || p.emberServe) return;
+    const mentor = p.mix === 0;
+    if (!mentor && (p.reflected || (p.finisher !== 0 && p.element !== 0 && !p.heat))) return;
+    const amount = mentor
+      ? p.united
+        ? 0.025 + (p.baitHeat || p.reflected || p.combo === '30' ? 0.005 : 0)
+        : 0.015
+      : p.finisher === 0
+        ? 0.03
+        : p.heat
+          ? 0.007
+          : 0.015;
+    const pointCap = mentor ? 0.025 : 0.0225,
+      matchCap = mentor ? 0.125 : 0.25;
+    const gain = Math.max(
+      0,
+      Math.min(
+        pointCap - d.addedHeat,
+        matchCap - d.scars,
+        amount * (p.r10 === 1 ? 1.15 : 1) * (guard ? 0.5 : 1),
+      ),
+    );
+    if (!gain) return;
+    d.addedHeat += gain;
+    d.scars = Math.min(matchCap, Math.round((d.scars + gain) * 10000) / 10000);
+  }
+  rallyLoad(n) {
+    return this.training >= 0 ? 0 : clamp((n - 5) / 15, 0, 1);
+  }
+  won(side) {
+    if (this.phase === 'point') return;
+    this.lastWin = side;
+    this.streak[side]++;
+    this.streak[1 - side] = 0;
+    this.growth[1 - side].perfect = 0;
+    this.growth[side].weights[0] += Number(this.ball.speed >= 16) * 2;
+    this.growth[side].weights[5] += this.score[side] < this.score[1 - side] ? 4 : 0;
+    for (let k = 0; k < 2; k++) this.settleMentor(k, side);
+    this.score[side]++;
+    this.phase = 'point';
+    this.finalPoint =
+      this.training < 9 && Math.max(...this.score) >= 11 && Math.abs(this.score[0] - this.score[1]) >= 2;
+    this.delay = this.training >= 9 ? tempo.practice : this.finalPoint ? tempo.finalPoint : tempo.point;
+    this.focus = null;
+    this.hitstop = 0;
+    this.trail = [];
+    this.notice = side ? '对手得分' : '你得分了！';
+    if (this.finalPoint) {
+      // Save the deciding point even if the player closes during its celebration.
+      if (!this.versus && this.demo10 < 0) this.record();
+      this.reward = this.award10(!side);
+    }
+    this.pointSound(side, this.ball);
+  }
+  rescueChance(side, id) {
+    const d = this.growth[side],
+      behind = Math.max(0, this.score[1 - side] - this.score[side]);
+    const bonus = [
+      Math.min(28, behind * 7),
+      this.ball.dashed ? 16 : 0,
+      this.ball.chill ? 10 : this.ball.bounced ? 4 : 0,
+      this.ball.travel >= 3 ? 15 : 0,
+      this.time < d.phantomUntil ? 21 : 0,
+      d.insight ? 18 : 0,
+    ][id];
+    const comeback = id === 0 ? 0 : Math.min(20, behind * 5);
+    return Math.min(
+      0.75,
+      (diveBase(id) +
+        (!side && this.eq10
+          ? Math.min(6, (this.eq10.two === 2 ? 3 : 0) + (d.save10 > this.time ? 4 : 0))
+          : 0) +
+        bonus +
+        comeback +
+        (this.hot() ? 16 - 8 * this.rallyLoad(this.turns) : 0) +
+        this.rescue[side] * 8 +
+        (this.hasGift(side, 5) ? 15 : 0)) /
+        100,
+    );
+  }
+  steer(a: number, b: number) {
+    const joy = this.joy;
+    if (!joy) return;
+    let x = a - joy[0],
+      y = b - joy[1];
+    // Measure from the last deliberate push, so several small move events work like one drag.
+    const peak = this.stickPeak;
+    if (peak?.joy === joy) {
+      const back = peak.radius - (peak.x * x + peak.y * y) / peak.radius;
+      const across = Math.abs(peak.x * y - peak.y * x) / peak.radius;
+      if (back >= 12 && across < back * 0.6) {
+        joy[0] += peak.x;
+        joy[1] += peak.y;
+        x -= peak.x;
+        y -= peak.y;
+        this.stickPeak = null;
+      } else if (across >= 12) this.stickPeak = null;
+    }
+    const len = Math.hypot(x, y);
+    const radius = Math.min(len, this.stickRadius);
+    const scale = radius / Math.max(1, len);
+    if (len > radius) {
+      joy[0] = a - x * scale;
+      joy[1] = b - y * scale;
+    }
+    if (radius >= this.stickRadius * 0.65 && (this.stickPeak?.joy !== joy || radius >= peak.radius))
+      this.stickPeak = { joy, x: x * scale, y: y * scale, radius };
+    const speed = clamp((radius - 4) / (this.stickRadius - 4), 0, 1);
+    const gain = speed / Math.max(1, len);
+    joy[2] = x * gain;
+    joy[3] = y * gain;
+  }
+
+  home() {
+    if (this.mode === 'end' || this.mode === 'pause') {
+      this.muteStage();
+      this.unmuteStage();
+      this.playCue('load');
+    }
+    if (this.net) {
+      this.versus = false;
+      this.net = false;
+    }
+    this.reset('home');
+    this.training = -1;
+    this.demo10 = -1;
+    this.reward = '';
+    this.season10();
+  }
+  pauseGame() {
+    if (this.mode === 'play' && !this.net) {
+      this.reset('pause');
+      this.muteStage();
+      this.unmuteStage();
+      this.playCue('pause');
+    }
+  }
+  showResult(side) {
+    this.reset('end');
+    this.playCue(side ? 'loss' : 'win');
+  }
+  reset(m, keepControls = false) {
+    this.mode = m;
+    this.lock = false;
+    // During a network hold the platform still delivers key-up and touch-end.
+    // Clearing a held direction here would require a second press on resume.
+    if (!keepControls) {
+      this.joy = null;
+      this.keys = {};
+    }
+  }
+  say(n) {
+    this.notice = n;
+  }
+  muteStage() {
+    this.audio?.clear();
+  }
+  unmuteStage() {
+    this.audio?.enable();
+  }
+  playCue(key, arg?) {
+    if (this.sound) this.audio?.cue(key, arg);
+  }
+  private serveSounds(previous: number, remaining: number, to: number) {
+    // Don't play a stale whistle or wind-up if a late snapshot skips the toss.
+    if (previous > tempo.toss && remaining <= tempo.toss && remaining > 0.28) this.playCue('serve');
+    if (previous > 0.12 && remaining <= 0.12 && remaining > 0.035) this.playCue('serveSwing', to);
+  }
+  private landingSounds(previous: number, frame: Pick<Match, 'dive' | 'fall' | 'time' | 'x' | 'ai'>) {
+    // Ground contacts in rescuePose are in simulated seconds. A scheduled
+    // wall-time thud would play mid-air during an ultimate or after pausing.
+    for (let side = 0; side < 2; side++) {
+      const diving = frame.dive[side] > frame.fall[side];
+      const at = diving ? frame.dive[side] + 0.222 : frame.fall[side] + 0.278;
+      if (previous < at && frame.time >= at && frame.time - at < 0.08)
+        this.playCue(diving ? 'land' : 'down', side ? frame.ai : frame.x);
+    }
+  }
+  private pointSound(winner: number, ball: Ball) {
+    if (ball.bounced && ball.h === 0 && ball.age > ball.touchAge)
+      this.bounceSound({ ...ball, tx: ball.x, tz: ball.z, secondBounce: true });
+    if (this.training < 9) this.playCue('point', winner);
+    else if (winner === 0) this.playCue('save');
+  }
+  strikeSound(p: Ball, rally: number, hold: number, frame: Pick<Match, 'dive' | 'time'> = this) {
+    if (!this.sound || !this.audio) return;
+    this.audio.strike(p.force || 0, rally, hold, p);
+    const side = 1 - p.to;
+    if (frame.time - frame.dive[side] < 0.1) this.playCue('dive', p.sx);
+  }
+  bounceSound(p) {
+    if (this.sound) this.audio?.bounce(p);
+  }
+  hot() {
+    return this.training < 0 && this.turns >= 4;
+  }
+  applySystemMotion(reduced: boolean) {
+    this.motionOK = this.motionOverride ?? !reduced;
+  }
+  changePref(key: 'sound' | 'follow' | 'quality' | 'motion') {
+    if (key === 'sound') {
+      this.sound = !this.sound;
+      this.audio?.setEnabled(this.sound);
+      if (this.sound) this.playCue('tap');
+    }
+    if (key === 'follow') this.follow = !this.follow;
+    if (key === 'motion') this.motionOK = this.motionOverride = !this.motionOK;
+    if (key === 'quality') this.qualityMode = { 自动: '流畅', 流畅: '高清', 高清: '自动' }[this.qualityMode];
+    try {
+      this.store?.writeStore(
+        'heat95',
+        JSON.stringify({
+          sound: this.sound,
+          follow: this.follow,
+          motion: this.motionOverride,
+          quality: this.qualityMode,
+        }),
+      );
+    } catch {
+      this.disk10 = false;
+    }
+  }
+  frame(dt: number, dx: number, dz: number) {
+    if (this.mode !== 'play') return;
+    this.movingX = dx;
+    dt = clamp(dt, 0, 0.06);
+    if (!this.net && dt > 0) {
+      // Short substeps keep the contact window intact on a slow display.
+      const count = Math.max(1, Math.ceil(dt * 60 - 0.02)),
+        slice = dt / count;
+      dt = 0;
+      for (let n = 0; n < count && this.mode === 'play'; n++) {
+        const delta = this.matchDelta(slice);
+        if (delta > 0) {
+          dt += delta;
+          this.time += delta;
+          this.advance(delta, dx, dz);
+        }
+      }
+    }
+    let k = 1 - Math.exp(-dt * 6);
+    this.cx +=
+      ((this.follow
+        ? this.x * 0.56 +
+          (this.ball.split && this.ball.dest
+            ? 0
+            : this.ball.split
+              ? (this.ball.x + this.ball.ghost) / 2
+              : this.ball.x) *
+            0.09
+        : 0) -
+        this.cx) *
+      k;
+    this.cz += ((this.follow ? (this.z - 9) * 0.42 : 0) - this.cz) * k;
+  }
+
+  receiveLan(
+    q: ReturnType<ReturnType<Match['roomEngine']>['state']>,
+    c: { started: boolean; done: boolean },
+  ) {
+    if (c.done && q.done) {
+      // A reconnect can replay the final packet.
+      if (this.mode !== 'end') this.reset('end');
+      return;
+    }
+    const fresh = !c.started || c.done;
+    if (fresh) {
+      this.versus = true;
+      this.training = -1;
+      this.hero = q.hero;
+      this.rival = q.rival;
+      this.play();
+      c.started = true;
+      c.done = false;
+      this.trail = [];
+    }
+    if (this.mode !== 'play') this.reset('play', !fresh && this.lan.status === 'hold');
+    if (q.phase === 'ready')
+      this.serveSounds(!fresh && this.round === q.round ? this.delay : Infinity, q.delay, q.ball.to);
+    if (!fresh && q.phase === 'live') this.landingSounds(this.time, q);
+    const hit =
+      fresh ||
+      this.turns !== q.turns ||
+      this.round !== q.round ||
+      (this.phase === 'ready' && q.phase === 'live');
+    if (!fresh && q.lastDrop > this.lastDrop && q.time - q.lastDrop < 0.12) {
+      // A first-bounce return may replace the ball within one server tick.
+      // Its outgoing target is on the wrong side of the net for the bounce.
+      const landing = hit ? this.ball : q.ball;
+      this.bounceSound(q.lastMark ? { ...landing, tx: q.lastMark.x, tz: q.lastMark.z } : landing);
+    }
+    if (hit) {
+      this.trail = [];
+      if (q.phase === 'live' && (q.ball.realAge ?? q.ball.age) < 0.15)
+        this.strikeSound(q.ball, q.turns, q.hitstop, q);
+    } else if (this.sound && this.audio && q.phase === 'live') {
+      // Online movement runs on the server. Play each replicated transition once.
+      const p = q.ball, last = this.ball;
+      if (p.chill && !last.chill) this.playCue('skate');
+      if (p.zap && !last.zap) this.playCue('boost');
+      if (p.locked != null && last.locked == null) this.playCue('lock');
+      if (p.decoy && !last.decoy) this.playCue('decoy');
+      if (last.split && !p.split) this.playCue('reveal', p.element);
+      if (p.trimmed && !last.trimmed) this.playCue('trim');
+      if (p.clip && !last.clip) this.playCue('net');
+      if (p.strike && !last.strike) this.playCue('lightning');
+      if (p.frostBeat && !last.frostBeat) this.playCue('frost', Number(p.iceFast));
+      if (p.crack && !last.crack) this.playCue('crack');
+      if (p.shatter && !last.shatter) this.playCue('shatter');
+    }
+    if (!fresh && !q.done && q.phase === 'point' && this.phase !== 'point')
+      this.pointSound(q.lastWin, q.ball);
+    const arrived = !hit && this.ball.arrived;
+    ({
+      time: this.time,
+      phase: this.phase,
+      finalPoint: this.finalPoint,
+      delay: this.delay,
+      hitstop: this.hitstop,
+      eventId: this.eventId,
+      ace: this.ace,
+      round: this.round,
+      turns: this.turns,
+      lastDrop: this.lastDrop,
+      hero: this.hero,
+      rival: this.rival,
+      x: this.x,
+      z: this.z,
+      ai: this.ai,
+      aiZ: this.aiZ,
+      score: this.score,
+      lastWin: this.lastWin,
+      ball: this.ball,
+      grade: this.grade,
+      wards: this.wards,
+      rating: this.rating,
+      growth: this.growth,
+      rescue: this.rescue,
+      energy: this.energy,
+      strokes: this.strokes,
+      forms: this.forms,
+      swings: this.swings,
+      dive: this.dive,
+      fall: this.fall,
+      stagger: this.stagger,
+      calls: this.calls,
+      focus: this.focus,
+      lastMark: this.lastMark,
+      sparks: this.sparks,
+      extraFX: this.extraFX,
+    } = q);
+    if (q.view10 === -1) this.ball.viewer106 = -1;
+    if (q.view10 === -1)
+      this.growth = this.growth.map((d) => ({
+        ...d,
+        target10: -d.target10,
+        dir10: -(d.dir10 || 0),
+        peel: d.peel ? { ...d.peel, x: -d.peel.x } : null,
+      }));
+    this.ball.arrived = arrived;
+    this.stat.perfect = q.perfect;
+    this.stat.longest = q.longest ?? Math.max(this.stat.longest, q.turns);
+    if (this.phase === 'live') {
+      const newest = this.trail[0]?.[4] ?? -1;
+      this.trail = q.path
+        .filter((pt) => pt[4] > newest)
+        .concat(this.trail)
+        .slice(0, 96);
+    } else this.trail = [];
+
+    if (q.done) {
+      c.done = true;
+      this.showResult(this.lastWin);
+    }
+  }
+  // One fixed-step game per room. Only movement ever arrives from either client.
+  roomEngine(players: number[], first: number) {
+    this.versus = true;
+    this.hero = players[0];
+    this.rival = players[1];
+    this.firstServe = first;
+    this.training = -1;
+    this.play();
+    const perfect = [0, 0];
+    let frame = 0;
+    const step = (inputs: number[][]) => {
+      if (this.mode !== 'play') return;
+      frame++;
+      const dt = this.matchDelta(1 / 60);
+      if (!dt) return;
+      this.time += dt;
+      this.secondInput = inputs[1];
+      this.movingX = inputs[0][0];
+      const before = this.ball;
+      this.advance(dt, inputs[0][0], inputs[0][1]);
+      if (before !== this.ball && this.phase === 'live') {
+        const k = 1 - this.ball.to;
+        if (
+          (k ? this.otherGrade : this.grade)?.time === this.time &&
+          (k ? this.otherGrade : this.grade)?.quality === 2
+        )
+          perfect[k]++;
+      }
+      this.sparks = this.sparks.filter((e) => this.time - e.time < 0.28);
+      this.extraFX = this.extraFX.filter((e) => this.time - e.time < 0.45);
+      this.calls = this.calls.map((list) => list.filter((e) => this.time - e.t < 1.5));
+    };
+    const state = (side: number) => {
+      const sign = side ? -1 : 1,
+        order = (a) => (side ? [a[1], a[0]] : a);
+      const flip = (o, ...keys) => {
+        if (!o || !side) return o;
+        const out = { ...o };
+        for (let name of keys) if (typeof out[name] === 'number') out[name] = -out[name];
+        return out;
+      };
+      const p = {
+        ...flip(
+          this.ball,
+          'x',
+          'z',
+          'tx',
+          'tz',
+          'sx',
+          'sz',
+          'spin',
+          'ghost',
+          'third',
+          'forecast',
+          'fakeX',
+          'ghostZ',
+          'fakeTarget',
+          'fakeDepth',
+          'sliceX',
+        ),
+        to: side ^ this.ball.to,
+      };
+      if (side && this.ball.dest) p.dest = this.ball.dest.map((n) => -n);
+      return {
+        frame,
+        time: this.time,
+        phase: this.phase,
+        finalPoint: this.finalPoint,
+        delay: this.delay,
+        hitstop: this.hitstop,
+        done: this.mode === 'end',
+        eventId: this.eventId,
+        ace: this.ace,
+        round: this.round,
+        turns: this.turns,
+        lastDrop: this.lastDrop,
+        hero: players[side],
+        rival: players[1 - side],
+        x: side ? -this.ai : this.x,
+        z: side ? this.aiZ : this.z,
+        ai: side ? -this.x : this.ai,
+        aiZ: side ? this.z : this.aiZ,
+        score: order(this.score),
+        lastWin: this.lastWin < 0 ? -1 : this.lastWin ^ side,
+        perfect: perfect[side],
+        longest: this.stat.longest,
+        ball: p,
+        grade: side ? this.otherGrade : this.grade,
+        wards: order(this.wards),
+        rating: order(this.rating),
+        growth: order(this.growth),
+        view10: sign,
+        rescue: order(this.rescue),
+        energy: order(this.energy),
+        strokes: order(this.strokes),
+        forms: order(this.forms),
+        swings: order(this.swings).map((o) => flip(o, 'partnerSide')),
+        dive: order(this.dive),
+        fall: order(this.fall),
+        stagger: order(this.stagger),
+        calls: order(this.calls),
+        focus: this.focus
+          ? {
+              ...flip(this.focus, 'sx', 'sz', 'px', 'pz'),
+              who: side ^ this.focus.who,
+            }
+          : null,
+        lastMark: flip(this.lastMark, 'x', 'z'),
+        sparks: this.sparks.map((o) => flip(o, 'a', 'b')),
+        extraFX: this.extraFX.map((o) => flip(o, 'x', 'z')),
+        path: this.trail
+          .slice(0, 3)
+          .map((q) => [
+            q[0] * sign,
+            q[1] * sign,
+            q[2],
+            q[3] == null ? null : q[3] * sign,
+            q[4],
+            q[5] == null ? null : q[5] * sign,
+            q[6] == null ? null : q[6] * sign,
+          ]),
+      };
+    };
+    return { step, state };
+  }
+}

@@ -1,0 +1,25 @@
+[Unit]
+Description=Heatwave Tennis multiplayer
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/fangetennis/current
+Environment=NODE_ENV=production
+Environment=PORT=18867
+Environment=PUBLIC_URL=https://save.sanplay.asia/fangetennis/
+Environment=WEB_DIR=.
+ExecStart=/usr/bin/node tennis.cjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=256M
+TasksMax=48
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target
