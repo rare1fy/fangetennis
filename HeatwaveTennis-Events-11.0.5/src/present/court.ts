@@ -92,6 +92,11 @@ export function createCourt(
     // Reuse the ordinary six-slot roster instead of keeping a separate
     // preview model. Mentors and opponents are still chosen by the match.
     if (!models[hero]) player(hero).visible = false;
+    // r162 queues shader links in compile() and reads uniforms on first
+    // draw. Submit while choosing a match, never block waiting for a program.
+    if (renderer.extensions.has("KHR_parallel_shader_compile")) {
+      renderer.compile(scene, camera);
+    }
   }
   const shade = (
     x: number,
@@ -215,6 +220,9 @@ export function createCourt(
     box(side * 8.01, 0.8, -1, 0.08, 0.09, 26, 0xffebbe).material = neon;
   }
   const crowd = grandstand(scene, fans, choiceSeed);
+  // The surface expands the lens for the actual display immediately before
+  // rendering. Cull here, after that adjustment and before instance uploads.
+  scene.onBeforeRender = (_renderer, _scene, lens) => crowd.update(state, compact, lens);
   const lights = harborLights(scene);
   // Ground decals participate in the court depth test. Opaque shoes occlude the ring.
   function decal(
@@ -1273,8 +1281,10 @@ export function createCourt(
   ) {
     state = frame;
     // Use hysteresis and switch between points to avoid visible resizing during play.
-    if (ms > 0 && ms < 180 && state.qualityMode === "自动") {
-      slowFrames = Math.max(0, slowFrames + (ms > 24 ? 1 : -1));
+    if (ms > 0 && state.qualityMode === "自动") {
+      // A slow device may only render a handful of countdown frames. Count
+      // sustained stalls too, so the first rally can start in compact mode.
+      slowFrames = clamp(slowFrames + (ms > 60 ? 4 : ms > 24 ? 1 : -1), 0, 32);
       fastFrames = ms < 18 ? fastFrames + 1 : 0;
     }
     const low =
@@ -1324,7 +1334,6 @@ export function createCourt(
             : 1.78) *
       (1 - 0.37 * surge);
 
-    crowd.update(state, compact);
     const aurora = state.activity === 'island' ? state.islands?.m1?.aurora || 0 : 0;
     stage.aurora.value = aurora;
     const night = state.ace ? 1 : state.courtId === 2 || aurora ? .94 : 0;
@@ -1376,11 +1385,12 @@ export function createCourt(
         b = front ? -state.aiZ : state.z,
         i = front ? state.opponent() : state.hero,
         m = front && state.hero === i ? twin : player(i);
-      const { shot, swingTime, ground, leap, landing, diveDir } = rallyPose(m, state, side, i);
+      const { shot, swingTime, ground, leap, landing, diveDir, push } = rallyPose(m, state, side, i);
       equipRacket(m.parts.Racket, activeRacket(state, side), state.time, shot ? swingTime : -1, compact, state.motionOK, side === 0 ? state.islands?.m1?.wear.racket : undefined);
       stepFX(m, side, a, b, leap, ground);
 
-      clay.plant(m, side);
+      clay.plant(m, side, push);
+      if (!side && push?.braking) state.playCue("plant", a);
       if (landing) clay.spray(m.position.x, m.position.z, landing === "jump" ? 12 : 16, 1.24);
       updateEchoes(scene, afterImages[side], m, state.time, state.motionOK && state.phase === 'live',
         diveDir, shot && swingTime >= 0 && swingTime < .28 ? shot.volleyId : -1);

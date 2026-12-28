@@ -266,6 +266,11 @@ async function runGame({ code, probe, sprites, packages, legacy = false }) {
     check(p.name === 'wx' && screen === p.canvas && p.makeCanvas(64, 64) !== screen, 'Wrong display canvas');
     p.writeStore('k', 'v');
     check(p.readStore('k') === 'v' && p.readStore('missing') === null, 'Storage mismatch');
+    // The usable display continues past the 1600-unit design frame.
+    touch('Start', 757, 1620);
+    touch('End', 757, 1620);
+    check(log.join(' ') === 'down/0/757/1620 up/0/757/1620', 'Thumb area below HUD is inactive');
+    log.length = 0;
     touch('Start', 40, 100);
     touch('Move', 90, 110);
     touch('Start', 850, 90, 1);
@@ -389,6 +394,7 @@ async function runGame({ code, probe, sprites, packages, legacy = false }) {
   check(played > 0, 'Match produced no audio');
   tick(91);
   check(draws.has('开赛！') && draws.has('热身 1/5'), 'Missing first-run warm-up');
+  check(!draws.has('压') && !draws.has('挑'), 'Second shot control appeared during play');
   tap(671, 81);
   tick();
   touch('Start', 350, 1100);

@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
 import { Match } from '../src/core/match';
+import { createCourtControls } from '../src/core/controls';
 import { dailyEvent, drillLane, seasonDay, stations } from '../src/core/circuit';
 const memory = () => {
   const values = new Map<string, string>();
@@ -21,14 +22,19 @@ it.each([0, 1, 2])(
     const store = memory(),
       g = new Match(store);
     g.beginActivity('drill', slot);
+    const input = createCourtControls(g, () => {
+      throw Error('Unexpected manual shot');
+    });
+    input.touch('down', 720, 1360, 1);
     for (let i = 0; i < 2500 && g.mode === 'play'; i++) {
       const p = g.ball,
         go = g.phase === 'live' && !p.to && p.age > 0.22;
-      if (go && slot === 1) g.queueAim(drillLane(g.round), 0);
-      const dx = (go ? p.tx : 0) - g.x,
+      const offset = slot === 1 ? drillLane(g.round) * 0.62 : 0;
+      const dx = (go ? p.tx + offset : 0) - g.x,
         dz = (go ? Math.abs(p.tz) + 0.23 : 8) - g.z,
         r = Math.max(0.55, Math.hypot(dx, dz));
-      g.frame(1 / 30, dx / r, dz / r);
+      input.touch('move', 720 + (dx / r) * 57, 1360 + (dz / r) * 57, 1);
+      g.frame(1 / 30, g.joy[2], g.joy[3]);
     }
     expect(g.mode).toBe('end');
     expect(g.score[0] + g.score[1]).toBe(10);

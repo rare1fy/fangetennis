@@ -1,5 +1,5 @@
 import { actionPulse, showingUltimate, ultimateCard, pointCard } from './presentation';
-import { readAim } from '../core/aim';
+import { readAim, stanceAim } from '../core/aim';
 import { tempo } from '../core/tempo';
 import { designFrame, type ScreenFrame } from '../ui/backdrop';
 import { frameImpact as impactTransform } from '../present/motion';
@@ -19,7 +19,7 @@ export function createEffects(
   function previewLane() {
     const serve = game.phase === 'ready' && game.ball.to === 1;
     if (!serve && !(game.phase === 'live' && game.ball.to === 0)) return;
-    const a = readAim(game.aim[0]);
+    const a = readAim(game.aim[0]) ?? (!serve ? stanceAim(game) : undefined);
     if (!a || (serve && !a.lane)) return;
     const side = a.lane || -Math.sign(game.ai || 1);
     const x = side * (serve ? 2.9 + a.strength : (4.1 + a.strength) * (a.depth > 0 ? 0.75 : 1));

@@ -1,4 +1,5 @@
 import { drawEventCue } from './eventCue';
+import { approach, contactWake, energyCue, longestWake, visibleLane } from './rallyFeedback';
 import { iceFelt, shotTrail } from './m1Skins';
 import { actionPulse, showingUltimate, ultimateCard, pointCard } from './presentation';
 import { tempo } from '../core/tempo';
@@ -15,6 +16,7 @@ export function createEffects(
   proj: (x: number, z: number, h?: number) => number[],
 ) {
   let view = designFrame;
+  const drawEnergy = energyCue();
   const matchFace = '"PingFang SC","Microsoft YaHei UI",system-ui,sans-serif';
   function plaque(x, y, w, h, r, color) {
     g.fillStyle = color;
@@ -817,13 +819,13 @@ export function createEffects(
     g.translate(-450, -800);
   }
   // Ink wedges share the outgoing direction and leave the ball centre clear.
-  function inkBurst(px, py, t, power) {
-    const [tx, ty] = proj(game.ball.tx, game.ball.tz);
+  function inkBurst(heading, t, power) {
     const k = 1 - t / 0.19,
       hue = fxColors[game.ball.element] || '#7efbff';
+    if (k <= 0 || game.qualityMode === '流畅') return;
     g.save();
-    g.rotate(Math.atan2(ty - py, tx - px));
-    for (let j = 0; j < 13; j++) {
+    g.rotate(heading);
+    for (let j = 1; j < 10; j++) {
       const a = j * 2.4,
         len = (j % 3 === 0 ? 148 : 68) + ((j * 17) % 57);
       const start = 28 + (1 - k) * len,
@@ -843,17 +845,26 @@ export function createEffects(
     g.restore();
   }
   function contactLight() {
-    if (!game.motionOK || game.phase !== 'live') return;
-    const t = contactAge(game.ball),
-      power = game.ball.force || 0;
+    if (game.phase !== 'live') return;
+    const p = game.ball,
+      t = contactAge(p),
+      power = p.force || 0;
     const life = power >= 3 ? 0.215 : 0.155;
-    if (!(t >= 0 && t < life)) return;
-    const f = t / life;
-    const [x, y] = proj(game.ball.sx, game.ball.sz, game.ball.sh);
+    const flash = game.motionOK && t >= 0 && t < life;
+    if (!flash && !(p.force != null && p.age < longestWake)) return;
+    if (p.sx == null || p.sz == null) return;
+    const [x, y, scale] = proj(p.sx, p.sz, p.sh);
+    const [tx, ty] = proj(p.forecast ?? p.tx, p.tz);
+    const heading = visibleLane(p) ? Math.atan2(ty - y, tx - x) : ((p.to ? -1 : 1) * Math.PI) / 2;
     g.save();
     g.translate(x, y);
+    contactWake(game, g, heading, scale);
+    if (!flash) {
+      g.restore();
+      return;
+    }
+    const f = t / life;
     const radius = [51, 67, 88, 128, 174][power] * (1 + f * 0.55);
-    const heading = Math.atan2((game.ball.tz - game.ball.sz) * 0.75, game.ball.tx - game.ball.sx);
     g.save();
     g.rotate(heading);
     g.lineCap = 'round';
@@ -887,10 +898,8 @@ export function createEffects(
     g.fillStyle = light;
     g.fillRect(-radius, -radius, radius * 2, radius * 2);
     if (power >= 3) {
-      inkBurst(x, y, t, power);
-      g.globalAlpha = (1 - f) ** 3 * (power === 4 ? 0.13 : 0.065);
+      inkBurst(heading, t, power);
       g.fillStyle = '#fff';
-      g.fillRect(view.left - x - 40, view.top - y - 40, view.width + 80, view.height + 80);
       g.globalAlpha = (1 - f) ** 2 * 0.85;
       g.rotate(-0.32);
       for (let i = 0; i < 4; i++) {
@@ -913,7 +922,7 @@ export function createEffects(
       stretch = 1 + 0.66 * (1 - f) ** 1.6 * Math.cos(f * 6.9);
     } else {
       const age = contactAge(p);
-      if (age < 0 || age > 0.22) return;
+      if (age < 0 || age > 0.22 || !visibleLane(p)) return;
       const [ax, ay] = proj(p.sx, p.sz, p.sh),
         [bx, by] = proj(p.tx, p.tz);
       angle = Math.atan2(by - ay, bx - ax);
@@ -1032,7 +1041,7 @@ export function createEffects(
     drawBlade();
     drawSlide();
     contactLight();
-    let [l, m] = proj(game.ball.forecast ?? game.ball.tx, game.ball.tz);
+    const [l, m, targetScale] = proj(game.ball.forecast ?? game.ball.tx, game.ball.tz);
     if (game.phase === 'live' && game.ball.finisher === 1 && game.ball.hidden && game.ball.age > 0.24) {
       g.save();
       g.fillStyle = '#161b4152';
@@ -1170,6 +1179,7 @@ export function createEffects(
       (!game.ball.bounced || game.time - game.lastDrop < 0.26)
     ) {
       const locked = game.contactZone().ready;
+      approach(game, g, l, m, targetScale, locked);
       if (locked && !game.ball.arrived) {
         game.ball.arrived = true;
         game.playCue('ready');
@@ -1232,7 +1242,7 @@ export function createEffects(
       }
     }
     game.sparks = game.sparks.filter((e) => game.time - e.time < 0.28);
-    for (const e of game.sparks) {
+    for (const e of game.motionOK ? game.sparks : []) {
       let t = (game.time - e.time) / 0.28,
         [a, b, s] = proj(e.a, e.b, e.h),
         y = b,
@@ -1248,7 +1258,7 @@ export function createEffects(
       g.restore();
     }
     game.extraFX = game.extraFX.filter((e) => game.time - e.time < 0.33);
-    for (let e of game.extraFX) {
+    for (const e of game.motionOK ? game.extraFX : []) {
       const [u, v, s] = proj(e.x, e.z, e.h),
         t = (game.time - e.time) / 0.33;
       g.save();
@@ -1264,7 +1274,7 @@ export function createEffects(
     if (game.ace && game.training < 0) {
       g.save();
       g.strokeStyle = '#ff622d';
-      g.globalAlpha = 0.45 + 0.25 * Math.sin(game.time * 6);
+      g.globalAlpha = game.motionOK ? 0.45 + 0.25 * Math.sin(game.time * 6) : 0.45;
       g.lineWidth = 14;
       g.strokeRect(view.left, view.top, view.width, view.height);
       g.restore();
@@ -1272,7 +1282,7 @@ export function createEffects(
     if (game.hot() && game.phase === 'live') {
       const t = game.time - (game.growth[0].rush ?? -10);
       g.save();
-      g.globalAlpha = 0.35 + 0.13 * Math.sin(game.time * 14);
+      g.globalAlpha = game.motionOK ? 0.35 + 0.13 * Math.sin(game.time * 14) : 0.35;
       const edge = g.createLinearGradient(view.left, 0, view.left + view.width, 0);
       edge.addColorStop(0, '#ff6825');
       edge.addColorStop(0.055, '#ff792600');
@@ -1280,7 +1290,7 @@ export function createEffects(
       edge.addColorStop(1, '#ff6825');
       g.fillStyle = edge;
       g.fillRect(view.left, view.top, view.width, view.height);
-      if ((t >= 0 && t < 0.34) || (game.ball.surgeShot && game.ball.age < 0.22)) {
+      if (game.motionOK && ((t >= 0 && t < 0.34) || (game.ball.surgeShot && game.ball.age < 0.22))) {
         for (let j = 0; j < 14; j++) {
           const x0 = view.left + (j % 2) * view.width,
             y0 = view.top + ((j + 1) * view.height) / 15;
@@ -1301,7 +1311,7 @@ export function createEffects(
       const [x, y] = proj(game.focus.sx, game.focus.sz, game.focus.sh);
       actionPulse(game, g, view, x, y);
     }
-    if (game.focus && game.phase === 'live' && game.time - game.focus.time < 0.32) {
+    if (game.motionOK && game.focus && game.phase === 'live' && game.time - game.focus.time < 0.32) {
       let u = clamp((game.time - game.focus.time + 0.38 - game.hitstop) / 0.7, 0, 1),
         v = Math.sin(u * Math.PI);
       const [ox, oy] = proj(game.focus.sx, game.focus.sz, game.focus.sh),
@@ -1316,8 +1326,7 @@ export function createEffects(
       g.translate(ox, oy);
       g.globalCompositeOperation = 'lighter';
       // The contact flash peaks at racquet extension, then falls away before the bounce.
-      const flashAmt = game.motionOK ? 0.45 * Math.pow(v, 7) : 0;
-      g.globalAlpha = flashAmt;
+      g.globalAlpha = 0.45 * Math.pow(v, 7);
       const flare = g.createRadialGradient(0, 0, 0, 0, 0, 78);
       flare.addColorStop(0, 'white');
       flare.addColorStop(0.22, c + 'bd');
@@ -1354,26 +1363,41 @@ export function createEffects(
         const txt = planted
           ? '已到位'
           : action || (perfect ? '完美!' : game.grade.quality === 1 ? '很棒!' : '回击!');
+        const save = action === '扑救!' && !planted;
         const lift = pop && game.motionOK && !planted ? Math.sin(Math.PI * clamp(age / 0.22, 0, 1)) : 0;
         g.save();
-        g.globalAlpha = planted ? 1 : clamp((0.54 - age) * 6, 0, 1);
+        g.globalAlpha = planted || !game.motionOK ? 1 : clamp((0.54 - age) * 6, 0, 1);
         const dir = u > 465 ? -1 : 1;
         // Keep the entire split and the approach lane clear for the duration of the stamp.
         const fused = !planted && shot?.t === game.grade?.time && !!shot?.combo;
-        const y = fused ? v + 104 - age * 57 : v - 231 - (planted ? 0 : age * 95);
+        const rise = game.motionOK && !planted ? age : 0;
+        const y = fused ? v + 104 - rise * 57 : v - 231 - rise * 95;
         g.translate(clamp(u + dir * (fused ? 146 : 191), 132, 768), clamp(y, 487, 1275));
         g.rotate(-0.11);
         g.scale(1 + lift * 0.22, 1 + lift * 0.22);
+        if (!planted && (perfect || save)) {
+          const cut = game.motionOK ? clamp(age / 0.17, 0, 1) : 1;
+          const width = fused ? 84 : 110;
+          const y = fused ? 21 : 29;
+          g.fillStyle = save ? '#13cce9' : '#ff8b19';
+          g.beginPath();
+          g.moveTo(-width - 11, y + 18);
+          g.lineTo(-width + 12, y - 3);
+          g.lineTo(-width + (2 * width + 7) * (1 - (1 - cut) ** 3), y - 12);
+          g.fill();
+        }
         stamp(
           txt,
           0,
           0,
           planted ? 51 : fused ? (perfect ? 58 : 47) : perfect ? 78 : 55,
-          planted ? '#acff14' : perfect ? '#ffdf10' : '#fff',
+          planted ? '#acff14' : save ? '#8effff' : perfect ? '#ffdf10' : '#fff',
         );
         if (planted && game.ball.plant > 0) {
           plaque(-75, 36, 150, 11, 5, '#10234b');
-          plaque(-73, 38, 146 * clamp(game.ball.plant / 0.19, 0, 1), 7, 3, '#abff17');
+          const fill = clamp(game.ball.plant / 0.19, 0, 1);
+          plaque(-73, 38, 146 * fill, 7, 3, fill < 1 ? '#abff17' : '#ffffae');
+          if (game.motionOK) oval(-73 + 146 * fill, 41, 6, 6, '#fff');
         }
         g.restore();
       }
@@ -1384,6 +1408,7 @@ export function createEffects(
       stamp('◇', x, y, 40, '#b9fcff');
     }
     ignitionFX();
+    drawEnergy(game, g, view);
     if (game.phase === 'point') {
       if (game.lesson < 0 && !game.drilling) pointCard(game, g, view);
     } else {

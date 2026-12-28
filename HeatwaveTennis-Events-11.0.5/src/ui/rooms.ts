@@ -1,5 +1,6 @@
 import { Paint, white, yellow } from './paint';
 import { mark, phase } from './bookArt';
+import { settle } from './navigationMotion';
 import { arrows } from './lobby';
 import { seasonBoard } from './seasonBoard';
 import type { Command, ScreenState } from './types';
@@ -27,35 +28,36 @@ export function dialog(
   label: string,
   go: () => void,
   cancel?: () => void,
+  elapsed = p.elapsed,
 ) {
   p.targets.length = 0;
-  p.fillScreen('#020b29ad');
   const g = p.g,
-    t = p.motion ? p.elapsed : 500;
+    t = p.motion ? elapsed : 500;
   g.save();
-  g.translate(450, 800);
-  const z = 1 - 0.14 * Math.max(0, 1 - t / 200) ** 2;
-  g.scale(z, z);
-  g.translate(-450, -800);
-  p.box(69, 575, 762, 543, '#1c5dcb', '#103a98', 34);
-  if (icon === 8) p.panel(76, 582, 748, 175, 25, '#ef4c46');
-  mark(p, icon, 450, 563 + 5 * Math.sin(t * 0.009), 176);
-  p.ink(head, 450, 718, 64, white, 695);
-  note
-    .split('\n')
-    .slice(0, 2)
-    .forEach((s, i) => p.ink(s, 450, 819 + i * 52, 37, white, 678));
-  if (cancel) p.button(106, 920, 286, 125, '取消', cancel, 'blue', 47);
-  p.button(
-    cancel ? 418 : 106,
-    920,
-    cancel ? 377 : 688,
-    125,
-    label,
-    go,
-    label === '退出比赛' ? 'red' : 'gold',
-    50,
-  );
+  g.globalAlpha = 0.42 + 0.58 * Math.min(1, t / 150);
+  p.fillScreen('#020b29ad');
+  g.globalAlpha = 1;
+  p.shiftY(36 * settle(t), () => {
+    p.box(69, 575, 762, 543, '#1c5dcb', '#103a98', 34);
+    if (icon === 8) p.panel(76, 582, 748, 175, 25, '#ef4c46');
+    mark(p, icon, 450, 563 + 5 * Math.sin(t * 0.009), 176 * (1 - .46 * settle(t - 42, 300)));
+    p.ink(head, 450, 718, 64, white, 695);
+    note
+      .split('\n')
+      .slice(0, 2)
+      .forEach((s, i) => p.ink(s, 450, 819 + i * 52, 37, white, 678));
+    if (cancel) p.button(106, 920, 286, 125, '取消', cancel, 'blue', 47);
+    p.button(
+      cancel ? 418 : 106,
+      920,
+      cancel ? 377 : 688,
+      125,
+      label,
+      go,
+      label === '退出比赛' ? 'red' : 'gold',
+      50,
+    );
+  });
   g.restore();
 }
 export function roomScreen(

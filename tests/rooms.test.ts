@@ -4,9 +4,69 @@ import type { AddressInfo } from 'node:net';
 import { it, expect, vi } from 'vitest';
 import WebSocket from 'ws';
 import { attachRooms } from '../server/rooms';
+import { createCourtControls } from '../src/core/controls';
 import { Match } from '../src/core/match';
 import { createRooms } from '../src/net/client';
 import * as platform from '../src/platform/socket';
+
+it('sends a stop immediately and keeps steering separate from desktop line shortcuts', () => {
+  vi.useFakeTimers();
+  const packets: { op: string; x?: number; z?: number; round?: number; turn?: number }[] = [];
+  const url = vi.spyOn(platform, 'roomURL').mockReturnValue('ws://127.0.0.1/room');
+  const socket = vi.spyOn(platform, 'openSocket').mockReturnValue({
+    send: (data) => packets.push(JSON.parse(data)),
+    close: () => {},
+  });
+  const server = new Match(),
+    client = new Match();
+  const room = server.roomEngine([0, 0], 1);
+  const rooms = createRooms(client);
+  const input = createCourtControls(client, rooms.aim);
+  try {
+    rooms.join();
+    const [, open, message, close] = socket.mock.calls[0];
+    open();
+    message(JSON.stringify({ code: '123456', token: 'test' }));
+    server.phase = 'live';
+    server.ball = { x: 0, z: 9, h: 1, to: 0, tx: 0, tz: 9, age: 0.35 };
+    const snapshot = () => JSON.stringify(room.state(0));
+    message(snapshot());
+    input.touch('down', 757, 1440, 3);
+    input.touch('move', 815, 1440, 3);
+    rooms.move(client.joy[2], client.joy[3]);
+    vi.advanceTimersByTime(8);
+    input.touch('move', 757, 1440, 3);
+    rooms.move(client.joy[2], client.joy[3]);
+    expect(packets.slice(-2)).toMatchObject([
+      { op: 'input', move: [1, 0] },
+      { op: 'input', move: [0, 0] },
+    ]);
+    expect(packets.some((p) => p.op === 'aim')).toBe(false);
+    input.touch('up', 757, 1440, 3);
+    input.key('d');
+    expect(packets.at(-1)).toMatchObject({ op: 'aim', x: 1, z: 0, round: 0, turn: 0 });
+    message(snapshot()); // a neutral frame still in flight
+    expect(client.aim[0]).toEqual([1, 0]);
+    close();
+    vi.advanceTimersByTime(350);
+    const [, resume, receive] = socket.mock.calls[1];
+    resume();
+    receive(JSON.stringify({ code: '123456', token: 'test' }));
+    receive(snapshot());
+    expect(packets.at(-1)).toMatchObject({ op: 'aim', x: 1, z: 0 });
+    room.aim(0, 1, 0, 0, 0);
+    receive(snapshot());
+    server.fire(0, 1, 0);
+    receive(snapshot());
+    expect(client.ball.tactic).toBe('右线');
+    expect(client.aim[0]).toEqual([0, 0]);
+  } finally {
+    rooms.leave();
+    socket.mockRestore();
+    url.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 it('measures each client round trip and clears it when away or disconnected', async () => {
   const server = createServer();

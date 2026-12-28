@@ -1,11 +1,11 @@
 import type { Match } from './match';
 
 export const lessons = [
-  ['向左跑进金环', '拖动移动，靠近后自动挥拍', -3.55, 8.25],
-  ['换到右侧', '看落点跑，不用追着球跑', 4.25, 8.2],
-  ['向前接短球', '往左前方跑，踏进金环', -2.5, 4.8],
-  ['提前站稳', '到位后松手，等球落地打出完美', 2.4, 7.1],
-  ['挑个方向进攻', '接球前点右下的左或右，也可短划', -2.7, 7.7],
+  ['向左跑进金环', '按住空白处往左拖，到位自动挥拍', -3.55, 8.25],
+  ['换到右侧', '拇指不离屏，向右推摇杆', 4.25, 8.2],
+  ['向前接短球', '看准落点，向左前方跑', -2.5, 4.8],
+  ['提前站稳', '进环后摇杆回中，等球落地打出完美', 2.4, 7.1],
+  ['最后一球', '按住摇杆往左拖，进环后自动回击', -2.7, 7.7],
 ] as const;
 export const levels = ['新手', '标准', '高手'];
 export const lengths = [5, 7, 11];
@@ -43,6 +43,7 @@ export function feedLesson(s: Match) {
   s.tries = [true, true];
   s.calls = [[], []];
 }
+
 // Keep normal movement, first-bounce and stroke logic for the entire drill.
 // A failed return repeats the same feed, without touching career records.
 export function gradeLesson(s: Match, returned: boolean) {
@@ -50,12 +51,9 @@ export function gradeLesson(s: Match, returned: boolean) {
     reason = returned ? '接得好！' : missHint(s);
   if (returned && s.lesson === 3) {
     ok = s.grade?.quality === 2;
-    reason = ok ? '完美！下球试试选线' : '靠近金环中心，等它变绿';
+    reason = ok ? '完美！再接最后一球' : '靠近金环中心，等它变绿';
   }
-  if (returned && s.lesson === 4) {
-    ok = !!s.ball.tactic || !!s.ball.chosen;
-    reason = ok ? '学会了！进入正式比赛' : '接球前按右下方向区选线';
-  }
+  if (returned && s.lesson === 4) reason = '热身完成，进入正式比赛！';
   s.lessonReason = reason;
   s.phase = 'point';
   s.lastWin = ok ? 0 : 1;

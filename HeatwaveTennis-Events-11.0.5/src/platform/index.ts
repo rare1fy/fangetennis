@@ -22,7 +22,14 @@ function makeCanvas(w: number, h: number) {
   const c = canvasForHost();
   c.width = w;
   c.height = h;
-  const g = c.getContext('2d');
+  drawingContext(c);
+  return c;
+}
+
+export function drawingContext(c: HTMLCanvasElement, software = false) {
+  // A software WebGL driver emulates GPU canvas commands too. Ask the
+  // browser for its CPU raster path only in that configuration.
+  const g = software ? c.getContext('2d', { willReadFrequently: true }) : c.getContext('2d');
   if (!g) throw new Error('无法创建绘图画布');
   if (!g.roundRect) {
     // All game paths use one uniform radius.
@@ -51,7 +58,7 @@ function makeCanvas(w: number, h: number) {
     };
   }
   g.resetTransform ??= () => g.setTransform(1, 0, 0, 1, 0, 0);
-  return c;
+  return g;
 }
 
 function viewport(canvas: HTMLCanvasElement) {

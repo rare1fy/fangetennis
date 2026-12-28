@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { Match } from '../src/core/match';
-import { createShotControls } from '../src/core/controls';
+import { createCourtControls } from '../src/core/controls';
 
 function saved() {
   const data = new Map<string, string>();
@@ -8,14 +8,18 @@ function saved() {
 }
 
 it.each([0, 1, 2, 3, 4, 5])(
-  'lets hero %i learn from five real feeds using movement, a planted flick and automatic contact',
+  'lets hero %i play the five feeds and start a match without lifting the thumb',
   (hero) => {
     const save = saved(),
       game = new Match(save);
     game.hero = hero;
     game.selectRules(7, 2);
     game.startSolo();
-    const input = createShotControls(game, () => {});
+    const input = createCourtControls(game, () => {
+      throw Error('Touch queued an aim');
+    });
+    input.touch('down', 757, 1440, 2);
+    const stick = game.joy;
     const learned = new Set<number>();
     for (let frame = 0; frame < 1500 && game.lesson >= 0; frame++) {
       const p = game.ball;
@@ -23,13 +27,9 @@ it.each([0, 1, 2, 3, 4, 5])(
       const x = (track ? p.tx : 0) - game.x,
         z = (track ? Math.abs(p.tz) + 0.26 : 8) - game.z,
         r = Math.max(0.56, Math.hypot(x, z));
-      if (game.lesson === 4 && track && game.contactZone().ready && !game.aim[0][0]) {
-        expect(input.touch('down', 400, 800, 2, 50)).toBe(true);
-        expect(input.touch('up', 480, 810, 2, 170)).toBe(true);
-        expect(game.aim[0][0]).toBeGreaterThan(0.5);
-      }
+      input.touch('move', 757 + (x / r) * 57, 1440 + (z / r) * 57, 2);
       if (game.phase === 'point' && game.lastWin === 0) learned.add(game.lesson);
-      game.frame(1 / 30, x / r, z / r);
+      game.frame(1 / 30, game.joy[2], game.joy[3]);
     }
     expect([...learned]).toEqual([0, 1, 2, 3, 4]);
     expect(game.lesson).toBe(-1);
@@ -38,6 +38,11 @@ it.each([0, 1, 2, 3, 4, 5])(
     expect(game.difficulty).toBe(2);
     expect(game.score).toEqual([0, 0]);
     expect(game.records[0]).toBe(0);
+    expect(game.joy).toBe(stick);
+    input.touch('move', 815, 1440, 2);
+    expect(game.joy[2]).toBeCloseTo(1);
+    input.touch('up', 815, 1440, 2);
+    expect(game.joy).toBeNull();
     const again = new Match(save);
     again.startSolo();
     expect(again.lesson).toBe(-1);
@@ -89,18 +94,75 @@ it.each([5, 7, 11])('uses the correct last point at %i and releases the selected
   }
 });
 
-it('keeps a planted flick when a network snapshot replaces the incoming ball', () => {
+it.each([
+  [757, 1440],
+  [683, 1440],
+  [831, 1440],
+  [757, 1366],
+  [757, 1514],
+  [330, 970],
+])('steers from (%i, %i) immediately, even on the last frame of a planted return', (x, y) => {
   const game = new Match();
   game.startSolo();
   for (let i = 0; i < 190 && game.phase !== 'live'; i++) game.frame(1 / 30, 0, 0);
-  const p = game.ball;
-  game.x = p.tx;
-  game.z = p.tz;
-  p.age = 0.35;
-  const delivered: number[] = [];
-  const input = createShotControls(game, (x) => delivered.push(x));
-  expect(input.touch('down', 330, 970, 3, 80)).toBe(true);
-  game.ball = { ...p };
-  input.touch('up', 265, 970, 3, 203);
-  expect(delivered[0]).toBeLessThan(-0.5);
+  game.x = game.ball.tx;
+  game.z = game.ball.tz;
+  game.ball.age = game.ball.duration - 1 / 60;
+  expect(game.contactZone().ready).toBe(true);
+  const sent: number[] = [];
+  const input = createCourtControls(game, (u) => sent.push(u));
+  input.touch('down', x, y, 3);
+  input.touch('move', x - 58, y, 3);
+  expect(game.joy[2]).toBe(-1);
+  const before = game.x;
+  game.frame(1 / 30, game.joy[2], game.joy[3]);
+  expect(game.x).toBeLessThan(before);
+  expect(game.ball.to).toBe(1);
+  expect(game.ball.tactic).toBeUndefined();
+  input.touch('move', x, y, 3);
+  expect(game.joy[2]).toBe(0);
+  input.touch('move', x + 58, y, 3);
+  expect(game.joy[2]).toBe(1);
+  input.touch('cancel', x + 58, y, 3);
+  expect(game.joy).toBeNull();
+  expect(sent).toEqual([]);
+});
+
+it('keeps a drag through a point and lets a second finger lift without stealing it', () => {
+  const game = new Match();
+  game.play();
+  const input = createCourtControls(game, () => {});
+  input.touch('down', 450, 1400, 1);
+  input.touch('move', 480, 1400, 1);
+  input.touch('down', 757, 1440, 2);
+  input.touch('up', 757, 1440, 2);
+  game.won(0);
+  for (let i = 0; i < 60 && game.phase === 'point'; i++) game.frame(1 / 30, 0, 0);
+  expect(game.phase).toBe('ready');
+  input.touch('move', 392, 1400, 1);
+  expect(game.joy[2]).toBe(-1);
+  expect(game.aim[0]).toEqual([0, 0]);
+});
+
+it('treats dragging from a footer button as steering while preserving taps', () => {
+  const game = new Match();
+  game.play();
+  const input = createCourtControls(game, () => {});
+  const received: string[] = [];
+  const ui = {
+    controls: true,
+    pointer(type: string) {
+      received.push(type);
+      return true;
+    },
+  };
+  input.touch('down', 392, 1500, 1, ui);
+  input.touch('up', 393, 1500, 1, ui);
+  expect(game.joy).toBeNull();
+  input.touch('down', 121, 1500, 2, ui);
+  input.touch('move', 179, 1500, 2, ui);
+  expect(game.joy[2]).toBe(1);
+  input.touch('up', 179, 1500, 2, ui);
+  expect(game.joy).toBeNull();
+  expect(received).toEqual(['down', 'up', 'down', 'cancel']);
 });

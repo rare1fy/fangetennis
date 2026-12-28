@@ -159,9 +159,11 @@ export function drillHUD(p: Paint, s: ScreenState, act: Command, leave: () => vo
       '#031431',
       2,
     );
-  const cue = ['接住这球', drillLane(s.round) < 0 ? '◀  选左线' : '选右线  ▶', '提前站稳，打出完美'][
-    s.activitySlot
-  ];
+  const cue = [
+    '接住这球',
+    drillLane(s.round) < 0 ? '◀  在环内左侧站稳' : '在环内右侧站稳  ▶',
+    '提前站稳，打出完美',
+  ][s.activitySlot];
   p.panel(116, 1153, 668, 102, 24, '#061635e9', '#8ad9ff', 4);
   p.ink(
     '第 ' + (s.round + 1) + ' 球   ' + (s.phase === 'point' ? s.lessonReason : cue),

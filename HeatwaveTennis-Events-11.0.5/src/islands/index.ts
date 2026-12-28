@@ -1,11 +1,11 @@
-import * as T from 'three';
-import { islandPoint, stagePoint, type IslandView } from './layout';
-import { toyMaterial, Parts, type Animation } from './model';
-import { makeIsland } from './landmarks';
-import { boat, cay, ocean, surf, coastWave, ripple, spray } from './sea';
-import { localWeather, atmosphere, cloudMaterial, cloudBank } from './weather';
-import { disposeScenes } from '../present/dispose';
-export * from './layout';
+import * as T from "three";
+import { islandPoint, stagePoint, type IslandView } from "./layout";
+import { toyMaterial, Parts, copyShape, type Animation } from "./model";
+import { makeIsland } from "./landmarks";
+import { boat, cay, ocean, surf, coastWave, ripple, spray } from "./sea";
+import { localWeather, atmosphere, cloudInstance } from "./weather";
+import { disposeScenes } from "../present/dispose";
+export * from "./layout";
 
 // Oblique orthographic camera. One horizontal world unit is one UI design unit.
 const S = 0.585,
@@ -13,6 +13,15 @@ const S = 0.585,
 function route(stage: boolean, mat: T.Material) {
   const b = new Parts(),
     point = stage ? stagePoint : islandPoint;
+  const dome = new T.SphereGeometry(
+    1,
+    9,
+    3,
+    0,
+    Math.PI * 2,
+    0,
+    Math.PI * 0.67,
+  ).scale(9, 8, 9);
   for (let k = 0; k < (stage ? 9 : 5); k++) {
     const a = point(k, 0),
       end = point(k + 1, 0),
@@ -27,15 +36,7 @@ function route(stage: boolean, mat: T.Material) {
     for (let j = 0; j < n; j++) {
       const p = path.getPointAt(j / n);
       // A shallow dome on the water keeps the trail under 5k triangles even on long routes.
-      b.piece(
-        new T.SphereGeometry(1, 9, 3, 0, Math.PI * 2, 0, Math.PI * 0.67).scale(9, 8, 9),
-        0xffffff,
-        p.x,
-        5,
-        p.y / S,
-        undefined,
-        0.41,
-      );
+      b.piece(copyShape(dome), 0xffffff, p.x, 5, p.y / S, undefined, 0.41);
     }
   }
   return b.mesh(mat);
@@ -118,8 +119,17 @@ export function laurel(mat: T.Material) {
       const x = side + sign * (n === 0 ? 13 : 23),
         y = 30 + n * 14,
         z = 28 - n * 14;
-      leaves.sphere(0xffb20a, x + sign * 8, y, z, 18, 6, 7, [0, 0, sign * (n * 0.24 + 0.2)]);
-      if (n !== 2) leaves.sphere(0xffd335, x - sign * 6, y + 7, z, 6, 14, 6, [0, 0, sign * 0.39]);
+      leaves.sphere(0xffb20a, x + sign * 8, y, z, 18, 6, 7, [
+        0,
+        0,
+        sign * (n * 0.24 + 0.2),
+      ]);
+      if (n !== 2)
+        leaves.sphere(0xffd335, x - sign * 6, y + 7, z, 6, 14, 6, [
+          0,
+          0,
+          sign * 0.39,
+        ]);
     }
   }
   return leaves.mesh(mat);
@@ -129,6 +139,9 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     camera = new T.OrthographicCamera(-450, 450, 0, -1600, 1, 36000);
   camera.position.set(450, S * 16000, C * 16000);
   camera.lookAt(450, 0, 0);
+  camera.updateMatrixWorld();
+  const frustum = new T.Frustum(),
+    projection = new T.Matrix4();
   const mat = toyMaterial(),
     sea = ocean(),
     foam = surf();
@@ -136,7 +149,7 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     levels = new T.Group(),
     decor = new T.Group();
   scene.add(sea.plane, chart, levels, decor);
-  const motions: Animation[] = [];
+  const boatMotions: Animation[] = [];
   const regularRoute = route(false, mat);
   chart.add(regularRoute);
   // Fixed two-island route, with the boat running along the same S-bend as the waypoints.
@@ -184,22 +197,19 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     g.add(f);
     return f;
   }
-  const cloud = cloudBank(cloudMaterial());
   const islands = Array.from({ length: 7 }, (_, i) => {
-    const { x, y } = islandPoint(i, 0),
-      node = makeIsland(i, mat);
-    localWeather(node.group, i, node.updates);
-    scene.add(node.group);
-    node.group.position.set(x, 0, (y - 55) / S);
-    motions.push(...node.updates);
+    const group = new T.Group();
     const wave = coastWave(i, foam);
-    const mist = cloud.clone();
-    mist.material = cloud.material.clone();
-    mist.renderOrder = 3;
-    scene.add(wave, mist);
-    return { wave, group: node.group, mist };
+    const mist = cloudInstance(0, 1, 1);
+    scene.add(group, wave);
+    return {
+      wave,
+      group,
+      mist,
+      updates: undefined as Animation[] | undefined,
+      lastTime: NaN,
+    };
   });
-  cloud.material.dispose();
   const pads = [0, 1, 2].map((i) => level(mat, i));
   const nodes = Array.from({ length: 10 }, (_, i) => {
     const { x, y } = stagePoint(i, 0),
@@ -226,7 +236,11 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
   levels.add(stageSpeed);
   scene.add(ring);
   const atmosphereStart = scene.children.length;
-  const sky = atmosphere(scene, mat);
+  const sky = atmosphere(
+    scene,
+    mat,
+    islands.map(({ mist }) => mist),
+  );
   const air = scene.children.slice(atmosphereStart);
   for (const [x, y, factor] of [
     [79, 722, 0.82],
@@ -257,7 +271,7 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     boat.scale.setScalar(0.78);
     boat.rotation.y = r;
     decor.add(boat);
-    motions.push((t) => {
+    boatMotions.push((t) => {
       boat.position.x = x - 14 * Math.sin(t * 0.32 + x) * r;
       boat.position.z = y / S - 19 * Math.sin(t * 0.32 + x);
       boat.rotation.z = 0.06 * Math.sin(t * 2 + y);
@@ -313,6 +327,10 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     unlockedIsland = -1;
   let lastSelection = -1,
     lastIsland = -1;
+  let skyTime = NaN,
+    skyScroll = NaN,
+    boatTime = NaN;
+  const skyProjection = new T.Matrix4();
   const smooth = (n: number) => {
     const u = Math.min(1, Math.max(0, n));
     return u * u * (3 - 2 * u);
@@ -320,7 +338,10 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
   function dock(stage: boolean, selected: number) {
     const { x, y } = stage ? stagePoint(selected, 0) : islandPoint(selected, 0);
     const sign = x < (stage ? 284 : 450) ? -1 : 1;
-    return new T.Vector2(x - sign * (stage ? (selected === 9 ? 236 : 166) : 200), y + (stage ? 22 : 84));
+    return new T.Vector2(
+      x - sign * (stage ? (selected === 9 ? 236 : 166) : 200),
+      y + (stage ? 22 : 84),
+    );
   }
   function draw(state: IslandView) {
     if (boatLook !== state.boat) {
@@ -340,8 +361,15 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
       progress = state.progress ?? 6;
     const selected = stage ? (state.selected ?? Math.min(9, cleared)) : island;
     const reset = now < lastNow || now - lastNow > 1.35;
-    const entering = wasStage !== stage || reset || (stage && lastIsland !== island);
-    const promoted = state.advanced && (!wasAdvanced || entering || lastProgress !== progress);
+    const entering =
+      wasStage !== stage || reset || (stage && lastIsland !== island);
+    const promoted =
+      state.advanced && (!wasAdvanced || entering || lastProgress !== progress);
+    const mistChanged =
+      entering ||
+      promoted ||
+      lastProgress !== progress ||
+      wasSailing !== sailing;
     if (entering) entry = now;
     if (promoted || (!stage && lastProgress >= 0 && progress > lastProgress)) {
       unlock = now;
@@ -371,15 +399,27 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     const destination = stage && state.champion ? 6 : island;
     const travel = sail.to.distanceTo(sail.from);
     sail.pos.lerpVectors(sail.from, sail.to, advance);
-    const arch = Math.min(78, travel * 0.16) * Math.sin(advance * Math.PI) * (sail.to.x < 450 ? -1 : 1);
+    const arch =
+      Math.min(78, travel * 0.16) *
+      Math.sin(advance * Math.PI) *
+      (sail.to.x < 450 ? -1 : 1);
     sail.pos.x += arch;
     const sailboat = stage ? stageSpeed : speed;
 
     const point = stage ? stagePoint(selected, 0) : islandPoint(selected, 0);
-    const heading = Math.atan2(sail.from.x - sail.to.x, (sail.from.y - sail.to.y) / S);
-    const headingEnd = Math.atan2(sail.to.x - point.x, (sail.to.y - point.y) / S);
+    const heading = Math.atan2(
+      sail.from.x - sail.to.x,
+      (sail.from.y - sail.to.y) / S,
+    );
+    const headingEnd = Math.atan2(
+      sail.to.x - point.x,
+      (sail.to.y - point.y) / S,
+    );
     const delta = headingEnd - heading;
-    sail.direction = heading + Math.atan2(Math.sin(delta), Math.cos(delta)) * smooth(advance * 1.7 - 0.7);
+    sail.direction =
+      heading +
+      Math.atan2(Math.sin(delta), Math.cos(delta)) *
+        smooth(advance * 1.7 - 0.7);
     sailboat.position.set(
       sail.pos.x + 4 * Math.cos(t * 1.52),
       1.5 * Math.sin(t * 2.6),
@@ -399,7 +439,8 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
       const heading = Math.atan2(-dir.x, -dir.z);
       speed.rotation.y =
         heading +
-        Math.atan2(Math.sin(-0.96 - heading), Math.cos(-0.96 - heading)) * smooth((u - 0.66) / 0.34);
+        Math.atan2(Math.sin(-0.96 - heading), Math.cos(-0.96 - heading)) *
+          smooth((u - 0.66) / 0.34);
     }
     const power = sailing ? 0.88 : Math.sin(Math.PI * advance);
     wake.material.uniforms.t.value = t;
@@ -410,7 +451,6 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     if (sailing) ring.position.set(612, 2.1, 610 / S);
     ring.material.uniforms.t.value = t;
     ring.material.uniforms.burst.value = win;
-    sky(t, scroll);
     // Gently push through the sea when opening a gym. Keep the active tile fixed under UI text.
     const approach = stage ? 0.16 * (1 - fade) : 0;
     renderer.getViewport(v);
@@ -441,14 +481,16 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     waves.position.x = Math.sin(t * 0.83) * 7;
     // Reuse the animated destination model behind the last node of each route.
     for (let i = 0; i < islands.length; i++) {
-      const { group, wave, mist } = islands[i];
+      const node = islands[i];
+      const { group, wave, mist } = node;
       group.visible = wave.visible = sailing
         ? i === island || i === state.sailingFrom
         : stage
           ? i === destination
           : i < 6;
       const reveal = !stage && unlockedIsland === i ? win : 0;
-      mist.visible = !sailing && !stage && i < 6 && (i > progress || reveal > 0);
+      mist.visible =
+        !sailing && !stage && i < 6 && (i > progress || reveal > 0);
       if (!group.visible) continue;
       const { x, y } = sailing
         ? i === island
@@ -458,13 +500,37 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
           ? summit
           : islandPoint(i, 0);
       const factor =
-        (sailing ? (i === island ? 1.06 : 0.91) : stage ? 1.24 : i === island ? 1.06 : 0.95) *
+        (sailing
+          ? i === island
+            ? 1.06
+            : 0.91
+          : stage
+            ? 1.24
+            : i === island
+              ? 1.06
+              : 0.95) *
         (1 + 0.042 * Math.sin(Math.PI * reveal));
-      group.position.set(
-        x + (x - point.x) * approach,
-        0,
-        (y + (y - point.y) * approach - (stage ? 126 : 55)) / S,
-      );
+      // Camera-space height above the waterline is C * worldY - S * worldZ.
+      // Keep a margin around the tallest tower, drifting particles and foam,
+      // including the zoomed-out gym entrance and extra-wide viewports.
+      const waterY = y + (y - point.y) * approach - (stage ? 126 : 55);
+      if (
+        -waterY - 250 * factor > camera.top ||
+        -waterY + 500 * factor < camera.bottom
+      ) {
+        group.visible = wave.visible = mist.visible = false;
+        continue;
+      }
+      if (!node.updates) {
+        // Bake once in model space, before the first placement on either map.
+        node.updates = makeIsland(i, mat, group).updates;
+        localWeather(group, i, node.updates);
+      }
+      if (node.lastTime !== t) {
+        for (const animate of node.updates) animate(t);
+        node.lastTime = t;
+      }
+      group.position.set(x + (x - point.x) * approach, 0, waterY / S);
       wave.position.set(group.position.x, 0.3, group.position.z);
       group.scale.setScalar(factor);
       if (sailing) group.scale.y *= 0.83;
@@ -472,25 +538,62 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
       if (mist.visible) {
         const r = i > progress ? 1 : reveal;
         mist.position.set(
-          x + (i % 2 === 1 ? 1 : -1) * (101 + 163 * (1 - r)) + Math.sin(0.48 * t + i) * 14,
+          x +
+            (i % 2 === 1 ? 1 : -1) * (101 + 163 * (1 - r)) +
+            Math.sin(0.48 * t + i) * 14,
           316,
           (y - 125 + 316 * C + Math.cos(t * 0.78 + i) * 6) / S,
         );
         mist.scale.set(1.16, 0.82, 1.08);
-        (mist.material as T.ShaderMaterial).uniforms.alpha.value = 0.79 * r;
+        mist.alpha = 0.79 * r;
       }
     }
-    for (const animate of motions) animate(t);
+    if (poster) {
+      skyTime = NaN;
+    } else {
+      const cameraChanged = !skyProjection.equals(camera.projectionMatrix);
+      if (cameraChanged) {
+        frustum.setFromProjectionMatrix(
+          projection.multiplyMatrices(
+            camera.projectionMatrix,
+            camera.matrixWorldInverse,
+          ),
+        );
+        skyProjection.copy(camera.projectionMatrix);
+      }
+      if (
+        cameraChanged ||
+        mistChanged ||
+        skyTime !== t ||
+        skyScroll !== scroll
+      ) {
+        sky(t, scroll, frustum);
+        skyTime = t;
+        skyScroll = scroll;
+      }
+    }
+    if (!sailing && boatTime !== t) {
+      for (const animate of boatMotions) animate(t);
+      boatTime = t;
+    }
     if (stage) {
       nodes.forEach(({ wave, pad }, i) => {
-        const active = i === selected && (cleared < 10 || state.selected !== undefined);
+        const active =
+          i === selected && (cleared < 10 || state.selected !== undefined);
         pad.geometry = pads[active ? 2 : i < cleared ? 1 : 0].geometry;
-        const scale = active ? 1.21 + win * 0.09 * Math.sin((now - unlock) * 10) : 1;
+        const scale = active
+          ? 1.21 + win * 0.09 * Math.sin((now - unlock) * 10)
+          : 1;
         if (approach > 0) {
           const q = stagePoint(i, 0);
           pad.position.x = q.x + (q.x - point.x) * approach;
-          pad.position.z = (q.y + (i === 9 ? 73 : 30) + (q.y - point.y) * approach) / S;
-          wave.position.set(pad.position.x, 0.3, (q.y + 30 + (q.y - point.y) * approach) / S);
+          pad.position.z =
+            (q.y + (i === 9 ? 73 : 30) + (q.y - point.y) * approach) / S;
+          wave.position.set(
+            pad.position.x,
+            0.3,
+            (q.y + 30 + (q.y - point.y) * approach) / S,
+          );
         } else {
           const q = stagePoint(i, 0);
           pad.position.x = wave.position.x = q.x;

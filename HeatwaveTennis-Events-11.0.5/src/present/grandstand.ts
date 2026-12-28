@@ -27,18 +27,45 @@ export function grandstand(scene: T.Scene, seats: number[][], pick: (colors: num
   for (const group of [bodies, features]) {
     group.frustumCulled = false;
     group.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    group.instanceColor = new T.InstancedBufferAttribute(new Float32Array(group.count * 3), 3)
+      .setUsage(T.DynamicDrawUsage);
     scene.add(group);
   }
+  // Sample once in stadium order. Packing visible seats must never change
+  // their outfits, wave phases or the random sequence for the rest of the court.
+  const outfits = seats.map(() => [pick(jerseys), pick(skin), pick(jerseys)]);
   const color = new T.Color();
-  seats.forEach((_, i) => {
-    const shirt = pick(jerseys),
-      face = pick(skin);
-    for (const [k, value] of [shirt, face, pick(jerseys)].entries())
-      bodies.setColorAt(i * 3 + k, color.setHex(value));
-    for (const [k, value] of [0x151634, 0x151634, 0xfffaf7].entries())
-      features.setColorAt(i * 3 + k, color.setHex(value));
-    for (const k of [0, 1]) features.setColorAt(seats.length * 3 + i * 2 + k, color.setHex(face));
-  });
+  const visible = new Uint32Array(seats.length);
+  const view = new T.Matrix4(), previous = new T.Matrix4(), frustum = new T.Frustum();
+  // Conservative bound for a seated fan, including both raised hands.
+  const fan = new T.Sphere(new T.Vector3(), 1.13);
+  let count = -1, culled = false, hasHands = false;
+  function select(camera?: T.Camera) {
+    if (camera) {
+      view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      if (culled && previous.equals(view)) return false;
+      frustum.setFromProjectionMatrix(previous.copy(view));
+    } else if (!culled && count >= 0) return false;
+    culled = !!camera;
+    let n = 0, changed = false;
+    for (let i = 0; i < seats.length; ++i) {
+      if (camera) {
+        const seat = seats[i];
+        fan.center.set(seat[0], seat[1] + 1.2, seat[2]);
+        if (!frustum.intersectsSphere(fan)) continue;
+      }
+      if (visible[n] !== i) changed = true;
+      visible[n++] = i;
+    }
+    changed ||= n !== count;
+    count = n;
+    return changed;
+  }
+  function upload(attribute: T.InstancedBufferAttribute, instances: number) {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, instances * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
   const mat = new T.Matrix4();
   // The majority of parts are axis aligned. Avoid building 1600 Object3D
   // transforms and decomposing their quaternions on each animation tick.
@@ -58,14 +85,19 @@ export function grandstand(scene: T.Scene, seats: number[][], pick: (colors: num
     group.setMatrixAt(i, mat);
   }
   let last = -1;
-  function update(state: CourtFrame, compact: boolean) {
-    if (state.time >= last && state.time - last < (compact ? 0.083 : 0.033)) return;
-    last = state.time;
+  function update(state: CourtFrame, compact: boolean, camera?: T.Camera) {
     const excited = state.ace || state.hot();
     const hands = state.motionOK && !compact && (state.phase === 'point' || excited);
-    // Hands occupy the tail so colours don't move slots on a point.
-    features.count = seats.length * (hands ? 5 : 3);
-    for (let i = 0; i < seats.length; ++i) {
+    // A camera cut can reveal new seats even on a paused animation tick.
+    const repack = select(camera) || hands !== hasHands;
+    if (!repack && state.time >= last && state.time - last < (compact ? 0.083 : 0.033)) return;
+    last = state.time;
+    hasHands = hands;
+    bodies.count = count * 3;
+    features.count = count * (hands ? 5 : 3);
+    if (!count) return;
+    for (let slot = 0; slot < count; ++slot) {
+      const i = visible[slot];
       const [x, y, z, j] = seats[i];
       const dx = state.ball.x - x,
         dz = state.ball.z - z;
@@ -76,8 +108,19 @@ export function grandstand(scene: T.Scene, seats: number[][], pick: (colors: num
       const cheers = applause(state, x, z, seed, excited);
       const bob = state.motionOK ? 0.054 * Math.sin(state.time * 3.2 + seed) : 0;
       const h = y + 1.22 + bob + 0.36 * cheers;
-      const body = i * 3,
-        face = i * 3;
+      const body = slot * 3,
+        face = slot * 3;
+      if (repack) {
+        const outfit = outfits[i];
+        for (let k = 0; k < 3; k++) bodies.setColorAt(body + k, color.setHex(outfit[k]));
+        features.setColorAt(face, color.setHex(0x151634));
+        features.setColorAt(face + 1, color);
+        features.setColorAt(face + 2, color.setHex(0xfffaf7));
+        if (hands) {
+          features.setColorAt(bodies.count + slot * 2, color.setHex(outfit[1]));
+          features.setColorAt(bodies.count + slot * 2 + 1, color);
+        }
+      }
       part(bodies, body, x, h - 0.49, z, 0.36, 0.43, 0.35);
       part(bodies, body + 1, x, h, z, 0.398, 0.413, 0.397);
       part(bodies, body + 2, x, h + 0.24, z, 0.43, 0.236, 0.43);
@@ -97,7 +140,7 @@ export function grandstand(scene: T.Scene, seats: number[][], pick: (colors: num
           const side = sign * (0.42 + 0.06 * Math.sin(seed + state.time * 12));
           part(
             features,
-            seats.length * 3 + i * 2 + k,
+            bodies.count + slot * 2 + k,
             x + a * 0.21 + b * side,
             h - 0.43 + 0.76 * cheers,
             z + b * 0.21 - a * side,
@@ -109,7 +152,12 @@ export function grandstand(scene: T.Scene, seats: number[][], pick: (colors: num
       }
       part(features, face + 2, x + a * 0.29, h + 0.195, z + b * 0.29, 0.36, 0.053, 0.25, a, b);
     }
-    bodies.instanceMatrix.needsUpdate = features.instanceMatrix.needsUpdate = true;
+    upload(bodies.instanceMatrix, bodies.count);
+    upload(features.instanceMatrix, features.count);
+    if (repack) {
+      upload(bodies.instanceColor, bodies.count);
+      upload(features.instanceColor, features.count);
+    }
   }
   return { material, update };
 }

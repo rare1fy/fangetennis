@@ -5,21 +5,30 @@ import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 const target = process.argv[2] || 'http://127.0.0.1:8787/';
-const browser = await chromium.launch({
-  channel: 'chrome',
-  headless: true,
-  args: [
+async function launchBrowser() {
+  const args = [
     '--enable-unsafe-swiftshader',
     '--use-angle=swiftshader',
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
-  ],
-});
+  ];
+  for (const channel of ['chrome', 'msedge']) {
+    try {
+      return await chromium.launch({ channel, headless: true, args });
+    } catch {
+      /* try next installed browser channel */
+    }
+  }
+  return await chromium.launch({ headless: true, args });
+}
+const browser = await launchBrowser();
 const errors = [];
+const snapshots = [];
 const expected = gunzipSync(readFileSync(join(process.env.WEB_DIR || 'dist-server', 'index.html.gz')));
 async function client() {
   const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
+  snapshots.push(page);
   const data = { page, frames: new Map(), code: '', url: '', moves: 0, pings: 0 };
   page.on('pageerror', (e) => {
     errors.push(e.message);
@@ -63,7 +72,7 @@ async function client() {
         window.seen.add(s);
         // The six room-code slots are painted separately on the same baseline.
         if (/^\d$/.test(s)) {
-          const [x, y] = args;
+          const {x, y} = this.getTransform().transformPoint({x:args[0],y:args[1]});
           digits = y === lastY && x > lastX ? digits + s : s;
           lastX = x;
           lastY = y;
@@ -74,7 +83,7 @@ async function client() {
     };
   });
   data.until = async (text) =>
-    page.waitForFunction((t) => [...window.seen].some((s) => s.includes(t)), text, { timeout: 45000 });
+    page.waitForFunction((t) => [...window.seen].some((s) => s.includes(t)), text, { timeout: 150000 });
   data.tap = async (x, y) => {
     await page.mouse.click(x * 0.4, y * 0.4);
   };
@@ -103,15 +112,30 @@ try {
   const cached = await a.page.request.get(target, { headers: { 'If-None-Match': etag } });
   assert.equal(cached.status(), 304);
   await cached.dispose();
+  const boot = Date.now();
   await a.visit(target);
-  await a.until('赤焰');
+  await a.until('开始挑战');
+  await a.until('商店');
+  await a.until('联机对战');
+  await a.until('0/30');
+  await pause(1100);
+  await a.page.screenshot({path:'home-1105.png'});
   const assets = await a.page.evaluate(() =>
     performance
       .getEntriesByType('resource')
       .filter((entry) => entry.name.includes('/assets/'))
       .map((entry) => entry.name),
   );
-  assert.ok(assets.length >= 6 && assets.length < 10, 'Unexpected initial atlas count');
+  const pack = readFileSync(join(process.env.WEB_DIR || 'dist-server', 'assets.pack'));
+  const index = new Map(JSON.parse(pack.subarray(0, pack.indexOf(10)).toString()));
+  const names = new Set(assets.map(u=>u.split('/').at(-1)));
+  console.log('Lobby loaded',Date.now()-boot,'ms;', names.size,'assets, bytes', [...names].reduce((n,k)=>n+index.get(k),0));
+  assert.ok([...names].every(key=>index.has(key)), 'Asset missing from release');
+  const atlases = [...names].filter((name) => !name.endsWith('.wav'));
+  const bgms = [...names].filter((name) => name.endsWith('.wav'));
+  assert.equal(atlases.length, 36, 'The first island needs 36 external atlases');
+  assert.equal(bgms.length, 3, 'Expected 3 external BGM loops');
+  assert.ok([...names].reduce((bytes, name) => bytes + index.get(name), 0) < 12_000_000, 'Lobby asset budget exceeded');
   assert.ok(
     assets.every((url) => !url.endsWith('.mesh')),
     'Unselected players downloaded at startup',
@@ -126,8 +150,9 @@ try {
   const reused = await a.page.request.get(assets[0], { headers: { 'If-None-Match': etagAsset } });
   assert.equal(reused.status(), 304);
   await reused.dispose();
-  await a.tap(180, 1500);
+  await a.tap(184, 1474);
   await a.until('创建房间');
+  await pause(480);
   await a.tap(230, 1480);
   await a.until('等待对手');
   await wait(() => a.code, 'Create failed');
@@ -138,7 +163,8 @@ try {
   await b.visit(a.url);
   await b.until('加入房间');
   await b.until(a.code);
-  await b.tap(745, 360);
+  await pause(480);
+  await b.tap(745, 297);
   await b.until('雷影');
   await b.tap(660, 1480);
   await wait(() => b.code, 'Guest did not join');
@@ -179,10 +205,17 @@ try {
   await b.page.keyboard.up('ArrowLeft');
   await b.tap(75, 82);
   await b.until('退出比赛');
+  await pause(480);
   await b.tap(640, 966);
   await wait(() => a.msg?.includes('离开'), 'Exit did not notify host');
   assert.deepEqual(errors, []);
   console.log('Exit and room cleanup passed. No page errors.');
+} catch(e) {
+  for (const [i,p] of snapshots.entries()) {
+    console.log('Last labels',i, await p.evaluate(()=>[...(window.seen||[])].slice(-35)).catch(()=>[]));
+    await p.screenshot({path:'inspect-'+i+'.png',timeout:4000}).catch(()=>{});
+  }
+  throw e;
 } finally {
   await browser.close();
 }

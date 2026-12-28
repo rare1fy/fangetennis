@@ -1,5 +1,6 @@
 import type { Paint } from './paint';
 import type { Page } from './types';
+import { settle } from './navigationMotion';
 
 /** The state belongs to a single UI, never to the simulation or another local match. */
 export function createPanelState(open?: (page: Page) => void, resume?: () => void) {
@@ -120,7 +121,7 @@ export function rays(p: Paint, x: number, y: number, r: number, tint = '#ffffff1
 export function panelHeader(p: Paint, title: string, symbol: number, back: () => void, live = false) {
   if (live) p.fillScreen('#031436b0');
   else p.backplate();
-  p.shiftY(-p.edge, () => {
+  p.shiftY(-p.edge - 34 * p.entry(), () => {
     p.backButton(back);
     const w = title.length * 71;
     mark(p, symbol, 445 - w / 2, 84, 94);
@@ -176,13 +177,16 @@ export function modal(p: Paint, state: PanelState, y: number, h: number, draw: (
   };
   p.targets.length = 0;
   p.hit(0, -p.edge, 900, 1600 + 2 * p.edge, close);
-  p.hit(56, y, 788, h, () => {});
-  const t = phase(p, p.now - state.popupAt, 205);
+  const age = p.now - state.popupAt;
+  const t = phase(p, age, 165);
   p.g.save();
-  p.g.globalAlpha = 0.75 + 0.25 * t;
+  p.g.globalAlpha = 0.38 + 0.62 * t;
   p.fillScreen('#010820c5');
-  p.g.translate(0, 48 * (1 - t) ** 3);
-  draw(close);
+  p.g.globalAlpha = 0.72 + 0.28 * t;
+  p.shiftY(p.motion ? 42 * settle(age) : 0, () => {
+    p.hit(56, y, 788, h, () => {});
+    draw(close);
+  });
   p.g.restore();
 }
 

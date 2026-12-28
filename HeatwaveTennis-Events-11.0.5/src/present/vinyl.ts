@@ -5,7 +5,7 @@ import type { Athlete } from './athletes';
 export const unit = 3.5;
 export function athlete(id: number) {
   const model = new T.Group() as Athlete;
-  const rig = createVinyl(T, id);
+  const rig = createVinyl(T, id, { court: true });
   model.userData.number = id;
   model.name = 'Vinyl42_' + id;
   model.add(rig.root);

@@ -20,6 +20,60 @@ export function returnPace(game: Match, seat: number, id: number) {
   return d.returnSpan === 0.25 ? 1.06 : 1.05;
 }
 
+// Keep prediction and authoritative movement on the same speed curve. This
+// calculation must not mark a dash or emit a callout on the client.
+function paceScale(game: Match, who: number, id: number, dist: number) {
+  const p = game.ball,
+    k = p.to,
+    age = p.age;
+  const fatigue = clamp((game.turns - 60) / 20, 0, 1);
+  const t = age / p.duration,
+    chillAt = p.element === 1 ? 0.32 : 0.4;
+  const behind = game.score[1 - who] - game.score[who];
+  const d = game.growth[who],
+    elapsed = game.time - game.dive[who];
+  return (
+    (game.time < game.stagger[who] ? 0 : 1) *
+    runScale *
+    game.pace10(who, d) *
+    // In the tour use the level's pace as the CPU baseline. Keep a third
+    // of the rival's footwork spread so roster swaps don't skip a difficulty tier.
+    (game.tourAI && who ? 1.067 + 0.33 * (footwork(id) - 1.067) : footwork(id)) *
+    (game.tourAI && !who ? [1.065, 1.029, 1.004, 0.887, 1, 1.038][id] : 1) *
+    (1 - wear(id, game.turns) * (!who && game.eq10?.two === 6 ? 0.95 : 1)) *
+    Math.min(
+      1.35,
+      (game.time < d.phantomUntil ? (game.ignition() ? 1.15 : 1) : 1) *
+        (d.flow > 0 ? 1.15 : 1) *
+        (game.hasGift(who, 2) ? 1.1 : 1) *
+        (behind > 3 ? 1.1 : 1) *
+        (game.ace ? 1.2 : 1) *
+        (game.hot() ? 1.12 : 1) *
+        (id === 1 && dist > 3 && age < 0.32 ? 1.35 : 1) *
+        (elapsed < 1.1 ? 1.18 : 1),
+    ) *
+    (game.time < d.precisionUntil && who !== k ? 1 + d.precisionGain : 1) *
+    (p.frozen && who === k
+      ? 1 + ((p.element === 1 ? 0.51 : 0.39) - 0.1 * fatigue) * easeFlight((t - chillAt + 0.13) / 0.26)
+      : 1) *
+    (game.ignition() ? 1.06 : 1) *
+    (who !== k && game.time < d.starUntil ? 1.12 : 1) *
+    (1 - 0.14 * fatigue) *
+    (1 - Math.max(game.time < d.burn ? d.slow : 0, d.scars || 0)) *
+    (who !== k && game.time < d.recoverUntil
+      ? 1 + 0.15 * easeFlight((d.recoverUntil - game.time) / 0.15)
+      : 1) *
+    (game.time - game.fall[who] < 0.65 ? 0 : elapsed < 0.36 ? 0.32 : 1)
+  );
+}
+
+export function roomSpeed(game: Match, dx: number) {
+  const p = game.ball;
+  const dist = p.split ? Math.abs(game.x) : Math.abs(p.tx - game.x);
+  const recovery = dx * game.x < 0 ? returnPace(game, 0, game.hero) : 1;
+  return playerSpeed * paceScale(game, 0, game.hero, dist) * recovery;
+}
+
 function receiverReach(game: Match, side: number) {
   const p = game.ball;
   const id = side ? game.opponent() : game.hero;
@@ -531,42 +585,7 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
       p.dashed = true;
       game.callout(who, '闪步', '远距追击', 1);
     }
-    let behind = game.score[1 - who] - game.score[who];
-    const d = game.growth[who],
-      elapsed = game.time - game.dive[who];
-    return (
-      (game.time < game.stagger[who] ? 0 : 1) *
-      runScale *
-      game.pace10(who, d) *
-      // In the tour use the level's pace as the CPU baseline. Keep a third
-      // of the rival's footwork spread so roster swaps don't skip a difficulty tier.
-      (game.tourAI && who ? 1.067 + 0.33 * (footwork(id) - 1.067) : footwork(id)) *
-      (game.tourAI && !who ? [1.065, 1.029, 1.004, 0.887, 1, 1.038][id] : 1) *
-      (1 - wear(id, game.turns) * (!who && game.eq10?.two === 6 ? 0.95 : 1)) *
-      Math.min(
-        1.35,
-        (game.time < d.phantomUntil ? (game.ignition() ? 1.15 : 1) : 1) *
-          (d.flow > 0 ? 1.15 : 1) *
-          (game.hasGift(who, 2) ? 1.1 : 1) *
-          (behind > 3 ? 1.1 : 1) *
-          (game.ace ? 1.2 : 1) *
-          (game.hot() ? 1.12 : 1) *
-          (id === 1 && dist > 3 && age < 0.32 ? 1.35 : 1) *
-          (elapsed < 1.1 ? 1.18 : 1),
-      ) *
-      (game.time < d.precisionUntil && who !== k ? 1 + d.precisionGain : 1) *
-      (p.frozen && who === k
-        ? 1 + ((p.element === 1 ? 0.51 : 0.39) - 0.1 * fatigue) * easeFlight((t - chillAt + 0.13) / 0.26)
-        : 1) *
-      (game.ignition() ? 1.06 : 1) *
-      (who !== k && game.time < d.starUntil ? 1.12 : 1) *
-      (1 - 0.14 * fatigue) *
-      (1 - Math.max(game.time < d.burn ? d.slow : 0, d.scars || 0)) *
-      (who !== k && game.time < d.recoverUntil
-        ? 1 + 0.15 * easeFlight((d.recoverUntil - game.time) / 0.15)
-        : 1) *
-      (game.time - game.fall[who] < 0.65 ? 0 : elapsed < 0.36 ? 0.32 : 1)
-    );
+    return paceScale(game, who, id, dist);
   }
   const beforeX = game.x,
     beforeAI = game.ai,

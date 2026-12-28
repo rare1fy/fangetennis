@@ -2,6 +2,7 @@ import { navIcon } from "./profileArt";
 import { lookTile } from "../present/looks";
 import { stickerIcon } from "./stickerArt";
 import { designFrame, drawBackdrop } from "./backdrop";
+import { settle } from "./navigationMotion";
 import type { Button, Images, Vec } from "./types";
 
 export const white = "#ffffff",
@@ -26,21 +27,30 @@ export class Paint {
     readonly view = designFrame,
   ) {}
 
-  private hitOffset = 0;
+  private hitX = 0;
+  private hitY = 0;
   get edge() {
     return this.view.edge ?? 0;
   }
+  entry(delay = 0, duration = 245) {
+    return this.motion ? settle(this.elapsed - delay, duration) : 0;
+  }
   // Shift each group as one, including touch targets and pressed feedback.
   shiftY(dy: number, draw: () => void) {
-    if (!dy) return draw();
-    const before = this.hitOffset;
+    this.shift(0, dy, draw);
+  }
+  shift(dx: number, dy: number, draw: () => void) {
+    if (!dx && !dy) return draw();
+    const beforeX = this.hitX, beforeY = this.hitY;
     this.g.save();
-    this.g.translate(0, dy);
-    this.hitOffset += dy;
+    this.g.translate(dx, dy);
+    this.hitX += dx;
+    this.hitY += dy;
     try {
       draw();
     } finally {
-      this.hitOffset = before;
+      this.hitX = beforeX;
+      this.hitY = beforeY;
       this.g.restore();
     }
   }
@@ -52,7 +62,7 @@ export class Paint {
     tap: () => void,
     swipeHero = false,
   ) {
-    this.targets.push({ x, y: y + this.hitOffset, w, h, tap, swipeHero });
+    this.targets.push({ x: x + this.hitX, y: y + this.hitY, w, h, tap, swipeHero });
     return (
       !!this.down && inside(this.targets[this.targets.length - 1], ...this.down)
     );
@@ -238,6 +248,7 @@ export class Paint {
     edge: string,
     pressed = false,
     outline = "#030e29",
+    glint = false,
   ) {
     const g = this.g,
       depth = Math.min(16, h * 0.105) * (pressed ? 0.45 : 1),
@@ -288,6 +299,14 @@ export class Paint {
       ],
       "#ffffff32",
     );
+    // Cross the bevel before lettering is drawn, so the label never washes out.
+    if (glint && this.motion && !pressed && this.elapsed > 140 && this.elapsed < 515) {
+      const u = (this.elapsed - 140) / 375;
+      const l = x - h + (w + 2 * h) * u;
+      const light = this.grad(l - h * 0.47, y, l + h * 0.41, y + h * 0.43,
+        "#ffffff00", "#ffffffa0", "#ffffff00");
+      this.rect(x, y, w, h, light);
+    }
     g.restore();
   }
   actionText(label: string, x: number, y: number, size: number, max: number) {
@@ -343,7 +362,7 @@ export class Paint {
     }[style];
     y += pressed ? 7 : 0;
     h -= pressed ? 7 : 0;
-    this.keyFace(x, y, w, h, a, b, c, pressed);
+    this.keyFace(x, y, w, h, a, b, c, pressed, undefined, style === "gold" && w >= 300);
     if (!label) return;
     const d = Math.min(16, h * 0.105),
       dark = "#041635",
@@ -469,7 +488,7 @@ export class Paint {
   }
   title(label: string, back: () => void, _text?: string) {
     this.backplate();
-    this.shiftY(-this.edge, () => {
+    this.shiftY(-this.edge - 33 * this.entry(), () => {
       this.backButton(back);
       this.ink(label, 450, 83, 74, white, 575);
     });

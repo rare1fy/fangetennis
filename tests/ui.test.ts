@@ -388,6 +388,65 @@ describe('Canvas game screens without a document', () => {
     });
   });
 
+  it('teaches one continuous thumb drag and keeps the old shot pad clear for movement', () => {
+    const { game, frame, text, ui } = harness();
+    game.startSolo();
+    for (let lesson = 0; lesson < 5; lesson++) {
+      game.lesson = lesson;
+      game.ready();
+      frame();
+      expect(text).toContain('热身 ' + (lesson + 1) + '/5');
+      expect(text.join('')).not.toMatch(/松手|选线|方向盘|短划/);
+      expect(text).not.toContain('压');
+      expect(text).not.toContain('挑');
+      if (lesson === 3) expect(text.join('')).toContain('摇杆回中');
+    }
+    game.finishLesson();
+    game.delay = 1;
+    frame();
+    expect(text).not.toContain('压');
+    expect(text).not.toContain('挑');
+    expect(ui.pointer('down', 757, 1440, 1)).toBe(false);
+    game.phase = 'point';
+    game.coachHint = '提前往左，瞄准金环';
+    frame();
+    expect(text).toContain(game.coachHint);
+    game.phase = 'live';
+    game.ball.to = 1;
+    game.ball.realAge = 0.2;
+    game.ball.tactic = '左线';
+    frame();
+    expect(text).toContain('左线');
+  });
+
+  it.each([
+    { offset: 0, passed: true },
+    { offset: 1.375, passed: true },
+    { offset: 5, passed: false },
+  ])('accepts any automatic fifth return, repeating only a miss (offset $offset)', ({ offset, passed }) => {
+    const { game, frame, text } = harness();
+    game.hero = 0;
+    game.startSolo();
+    game.lesson = 4;
+    game.ready();
+    for (let i = 0; i < 90 && game.phase === 'ready'; i++) game.frame(1 / 60, 0, 0);
+    game.x = game.ball.tx + offset;
+    game.z = game.ball.tz;
+    frame();
+    expect(text.join('')).toContain('自动回击');
+    for (let i = 0; i < 240 && game.phase === 'live'; i++) game.frame(1 / 60, 0, 0);
+    frame();
+    expect(text).toContain(passed ? '成功！' : '再试一次');
+    expect(game.score).toEqual([0, 0]);
+    for (let i = 0; i < 100 && game.phase === 'point'; i++) game.frame(1 / 60, 0, 0);
+    expect(game.lesson).toBe(passed ? -1 : 4);
+    if (!passed) {
+      frame();
+      expect(text).toContain('热身 5/5');
+      expect(game.lessonMisses).toBe(1);
+    }
+  });
+
   it('animates selected artwork but holds it still with reduced motion', () => {
     const { game, tap, frame, images } = harness();
     tap(612, 1350);

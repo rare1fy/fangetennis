@@ -16,6 +16,20 @@ export function cpuLevel(game: Match) {
   return game.training < 0 && game.lesson < 0 && !game.versus ? game.difficulty : 1;
 }
 
+// Read the receiver's stance at contact, never the direction of the thumb.
+// The center stays automatic. Running through the ring cannot latch a line.
+export function stanceAim(game: Match, side = 0) {
+  if ((side && !game.versus) || game.lesson >= 0 || game.training >= 0) return;
+  if (!(game.ball.plant >= 0.12)) return;
+  const { vx, vz } = game.growth[side];
+  if (Math.hypot(vx, vz) > 0.9) return;
+  const ring = game.contactZone(side);
+  if (!ring.ready) return;
+  const x = (side ? ring.x - game.ai : game.x - ring.x) / ring.halfWidth;
+  const z = ((side ? game.aiZ : game.z) - Math.abs(ring.z)) / ring.halfDepth;
+  return readAim([Math.abs(x) > 0.4 ? Math.sign(x) : 0, Math.abs(z) > 0.45 ? Math.sign(z) : 0]);
+}
+
 function direct(game: Match, tx: number) {
   const p = game.ball;
   if (p.tx * tx < 0) p.spin *= -1;
@@ -47,9 +61,15 @@ function cpuReturn(game: Match, quality: number) {
 }
 
 /** Resolve once per contact, after skill selection and before decoy destinations are built. */
-export function resolveTactics(game: Match, who: number, quality: number, serve: boolean, crushed: boolean) {
+export function resolveTactics(
+  game: Match,
+  who: number,
+  quality: number,
+  serve: boolean,
+  crushed: boolean,
+  aim: ReturnType<typeof readAim>,
+) {
   const p = game.ball;
-  const aim = readAim(game.aim[who]);
   game.aim[who] = [0, 0];
   if (crushed || p.reflected || p.finisher >= 0 || p.dest || p.mix === 5) return;
   const fixed = p.drop || p.combo || p.blade || p.camping;

@@ -1,7 +1,7 @@
 import { upperPose } from './VinylSwing.mjs';
 /* Vinyl 42 • shared head shell, replaceable hair + procedural expression ink.
    Meshes in metres; design coordinates in mm. +Z forward, +Y upward. */
-function makeHead(T,id) {
+function makeHead(T,id,court) {
   const root = new T.Group(), V=T.Vector3, pi=Math.PI, tau=2*pi, sin=Math.sin, cos=Math.cos;
   root.name='Head_'+id;
   const skin=SKIN[id], hair=['#e91129','#241b22','#79baff','#19c94a','#820dc2','#ffbd06'][id];
@@ -40,7 +40,10 @@ function makeHead(T,id) {
     geom.setIndex(idx);geom.computeVertexNormals();return add(name,geom,m);
   }
   function signPow(t,k){return Math.sign(t)*Math.pow(Math.abs(t),k)}
-  const cv=document.createElement('canvas');cv.width=cv.height=320;
+  // Keep the original design coordinates and UVs. In the match view a
+  // face occupies a fraction of the preview size, even on a high-DPI phone.
+  const scale = court ? 0.5 : 1;
+  const cv=document.createElement('canvas');cv.width=cv.height=320*scale;
   const tex=new T.CanvasTexture(cv);tex.colorSpace=T.SRGBColorSpace;tex.name='Face_'+id;
   const faceM=new T.MeshStandardMaterial({map:tex,roughness:.75});faceM.name='FaceInk_'+id;
   const skull=[[-152,.1,.1,11],[-150,28,34,11],[-146,49,56,11],[-139,69,76,10],[-128,87,96,8],[-114,101,108,6],[-95,111,117,4],[-72,116,122,2],[-38,119,125,0],[-8,119,126,-2],[25,115,122,-2],[52,105,115,-2],[84,84,95,-3],[110,50,53,-4],[119,.1,.1,-4]];
@@ -354,7 +357,7 @@ function makeHead(T,id) {
     let arch=[1,.7,2,21,5,13][id]+Math.max(0,round)*5;
     let center=(inside+outside)*.5-arch,mid=(l+r)*.5, bevel=sweet?2:7+Math.min(0,strain)*4;
     let ht=[22,10,10,7,13,11][id];
-    c.save();c.shadowColor='#78171655';c.shadowOffsetY=2;c.shadowBlur=4;
+    c.save();c.shadowColor='#78171655';c.shadowOffsetY=2*scale;c.shadowBlur=4*scale;
     path('M'+l+' '+(inside-depth*.5)+' Q'+mid+' '+(center-depth*.79)+' '+(r-bevel)+' '+(outside-ht*.5)+
       ' Q'+(r-bevel*.25)+' '+(outside-ht*.51)+' '+r+' '+(outside+ht*.41)+
       ' Q'+mid+' '+(center+depth*.65)+' '+(l+3)+' '+(inside+depth*.5)+
@@ -386,10 +389,14 @@ function makeHead(T,id) {
   root.userData.face=function(mood=0,blink=0,talk=0,blend=1,from=0) {
     const clamp=v=>Math.max(0,Math.min(1,v)),clip=v=>Math.min(14,Math.max(0,Math.round(v)));
     let a=clip(mood),f=clip(from),k=a===f?1:clamp(blend),b=clamp(blink),t=clamp(talk);
+    if(court){
+      k=Math.round(k*8)/8;
+      b=Math.round(b*6)/6;
+    }
     if(k===0){a=f;k=1} if(k===1)f=a;
     const key=[a,Math.round(b*12),t,Math.round(k*20),f].join('/');
     if(key===oldKey)return;
-    c.setTransform(1,0,0,1,160,160);
+    c.setTransform(scale,0,0,scale,160*scale,160*scale);
     c.fillStyle=skin;c.fillRect(-160,-160,320,320);c.lineJoin='round';c.lineCap='round';
     let fy=[-12,-38,-35,-38,-38,-12][id];
     c.fillStyle=grad(0,fy,0,fy+41,['#7f170e35','#9e1b0b0f','#96260a00']);c.fillRect(-120,fy,240,43);
@@ -413,8 +420,8 @@ const SKIN=['#ffab79','#c87641','#ffbd96','#ffb783','#ffb486','#dc8448'];
 const kits=['ed142e fffafa 231f44 ec1328','201e26 ffcf05 201e26 23212a','0659ed 16cfff 0a59e8 0561ff','0db73c d1f00b 079538 0bbb40','461263 bc34ef 2e0d45 7515b6','fffaf4 ffbd05 292637 ffbb03'].map(x=>x.split(' ').map(v=>'#'+v));
 // All six outfits use the same palm cage. Keep only two CPU templates,
 // never a live skeleton, material, texture, canvas or WebGL resource.
-const palmTemplates = [null, null];
-function makePlayer(T,id){
+const palmTemplates = [null, null], courtPalms = [null, null];
+function makePlayer(T,id,court){
  const V=(...v)=>new T.Vector3(...v),Y=V(0,1,0),pi=Math.PI,white='#fffafa',skin=SKIN[id],[main,trim,dark,shoe]=kits[id],skirt=[2,3,5].includes(id),cache={};
  function group(p,n,x=0,y=0,z=0){let a=new T.Group();a.name=n;a.position.set(x,y,z);if(p)p.add(a);return a}
  function mesh(p,n,g,c,r=.61){let m=typeof c=='string'?(cache[c+r]??=new T.MeshStandardMaterial({color:c,roughness:r})):c;
@@ -447,7 +454,7 @@ function makePlayer(T,id){
  if(id===5)poly(trim,...Array.from({length:10},(_,k)=>{let a=k*pi/5,r=k%2?.49:1;return[512+128*r*Math.sin(a),244-149*r*Math.cos(a)]}).flat());
  }
  let tx=new T.CanvasTexture(cv);tx.colorSpace=T.SRGBColorSpace;return new T.MeshStandardMaterial({map:tx,roughness:.8})}
- const root=group(null,'Actor'),hip=group(root,'Hip'),spine=group(hip,'Spine'),head=group(spine,'HeadPivot',0,.205,0),face=makeHead(T,id);
+ const root=group(null,'Actor'),hip=group(root,'Hip'),spine=group(hip,'Spine'),head=group(spine,'HeadPivot',0,.205,0),face=makeHead(T,id,court);
  face.position.y=.13;head.add(face);
  egg(spine,'Neck',skin,0,.184,0,.041,.048,.04);
  form(spine,'Jersey',textile(),[[27,74,51],[29,79,54],[34,80,55],[66,75,52],[104,70,51],[144,71,50],[158,67,48],[171,55,42],[178,34,33]]);
@@ -487,7 +494,8 @@ function makePlayer(T,id){
   }digits.push(chain)
  }
  h.userData.build=()=>{
-  const side=s<0?0:1,template=palmTemplates[side];
+  const templates=court?courtPalms:palmTemplates;
+  const side=s<0?0:1,template=templates[side];
   if(template && h.matrixWorld.equals(template.rest)){
    const g=new T.BufferGeometry();
    g.setIndex(new T.BufferAttribute(template.index.slice(),1));
@@ -531,7 +539,9 @@ function makePlayer(T,id){
   }
   // Catmull-Clark on attributes and positions with uninterrupted edge circulation.
   const mean=ar=>ar[0].map((v,i)=>ar.reduce((s,a)=>s+a[i],0)/ar.length);
-  for(let l=0;l<2;l++){
+  // In the wide match view a finger spans only a few pixels. Keep the full
+  // five chains and weights but skip the second 4x subdivision there.
+  for(let l=0;l<(court?1:2);l++){
    let E=new Map(),neighbors=P.map(()=>[]),faces=P.map(()=>[]),C=F.map(f=>mean(f.map(i=>P[i]))),Q=[],ix=P.length+C.length;
    const key=(a,b)=>Math.min(a,b)*100000+Math.max(a,b);
    F.forEach((f,k)=>f.forEach((x,j)=>{
@@ -552,7 +562,7 @@ function makePlayer(T,id){
   let g=new T.BufferGeometry();g.setIndex(idx);g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.computeVertexNormals();
   let m=mesh(root,'Glove'+suffix,g,skin,.76);m.frustumCulled=false;
   m.userData.skin={bones,weights:new Float32Array(weights),joints:new Uint16Array(joints)}
-  palmTemplates[side]={
+  templates[side]={
    rest:h.matrixWorld.clone(),index:g.index.array.slice(),
    position:g.attributes.position.array.slice(),normal:g.attributes.normal.array.slice(),
    weights:m.userData.skin.weights.slice(),joints:m.userData.skin.joints.slice()
@@ -1417,7 +1427,7 @@ export function vinylUpper(T,p,hero,k,t,options) {
 }
 const states={Hold:14,Toss:14,Serve:14,Ready:1,Charge:1,SplitStep:16,Drive:6,Backhand:7,Block:15,Smash:12,Retreat:5,Sprint:4,Miss:41,Recover:28,Stagger:29,Slip:40,Portrait:30,Victory:18,Defeat:19,Fatigue:42,Jump:8,QuickJump:9,JumpForward:10,JumpBack:11,Scissor:17,Low:13,Knockback:39};
 const pairs={Dive:[27,26],Shuffle:[3,2],Brake:[21,20],Lob:[22,23],Slice:[24,25],Slide:[32,31],Reach:[38,37],Turn:[34,33],RunningShot:[35,36]};
-export function createVinyl(T,player=0,{light=true,demoBall=false}={}){
+export function createVinyl(T,player=0,{light=true,demoBall=false,court=false}={}){
  const root=new T.Group();let actor,skin,last=0,fraction=0,ball,racket;
  function dispose(){if(!actor)return;const resources=new Set();actor.traverse(o=>{if(o.isMesh){if(o.skeleton)resources.add(o.skeleton);resources.add(o.geometry);resources.add(o.material);if(o.material.map)resources.add(o.material.map)}});resources.forEach(o=>o.dispose());actor.removeFromParent();actor=null}
  function sample(id,elapsed=0,wallMs=elapsed*1000,expression=-1){
@@ -1430,7 +1440,7 @@ export function createVinyl(T,player=0,{light=true,demoBall=false}={}){
  function change(i){
   if(!Number.isInteger(i)||i<0||i>5)throw RangeError('skin 0..5');
   if(actor&&i===skin)return;
-  let newActor=makePlayer(T,i);dispose();skin=i;actor=newActor;root.add(actor);
+  let newActor=makePlayer(T,i,court);dispose();skin=i;actor=newActor;root.add(actor);
   if(light)aceFinish(T,actor);racket=actor.getObjectByName('Racket');ball=actor.getObjectByName('TennisBall');
   sample(last,fraction*vinylClips(i)[last].duration)
  }

@@ -106,7 +106,7 @@ it('caps the displayed perfect zone by the worn racket reach on a late ultimate'
   expect(game.contactZone().ready).toBe(false);
 });
 
-it('responds to fine movement, ignores jitter and reverses without crossing the old stick center', () => {
+it('slows on pullback, stops at the visible stick center and reverses across it', () => {
   const game = incoming(0, 0);
   game.joy = [100, 300, 0, 0, 5];
   game.steer(103, 301);
@@ -116,6 +116,11 @@ it('responds to fine movement, ignores jitter and reverses without crossing the 
   game.steer(158, 300);
   expect(game.joy[2]).toBeCloseTo(1);
   for (let x = 157; x >= 146; x--) game.steer(x, 300);
+  expect(game.joy[2]).toBeGreaterThan(0);
+  expect(game.joy[2]).toBeLessThan(1);
+  game.steer(100, 300);
+  expect(game.joy[2]).toBe(0);
+  game.steer(80, 300);
   expect(game.joy[2]).toBeLessThan(0);
   game.frame(1 / 60, game.joy[2], game.joy[3]);
   expect(game.x).toBeLessThan(0);
@@ -123,10 +128,12 @@ it('responds to fine movement, ignores jitter and reverses without crossing the 
   game.joy = [100, 300, 0, 0, 6];
   game.steer(140, 340);
   game.steer(130, 330);
-  expect(game.joy[2]).toBeLessThan(0);
+  expect(game.joy[2]).toBeGreaterThan(0);
   expect(game.joy[2]).toBeCloseTo(game.joy[3]);
   game.steer(-20, 180);
   expect(Math.hypot(game.joy[2], game.joy[3])).toBeCloseTo(1);
+  game.steer(game.joy[0], game.joy[1]);
+  expect(game.joy.slice(2, 4)).toEqual([0, 0]);
 });
 
 it('keeps camera preference separate from movement bounds', () => {

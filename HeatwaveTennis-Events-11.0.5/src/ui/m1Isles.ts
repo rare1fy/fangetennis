@@ -377,6 +377,13 @@ export function stageCard(
     state = s.islands.m1.stars[slot],
     info = stageInfo(slot);
   const replay = node < s.islands.cleared[gym];
+  // A player can advance through several matches without reopening the map.
+  // Warm only this gym's celebration while the stage card is visible.
+  if (!replay && gym > 0) {
+    void p.art['m1Horizon' + gymIsland(gym)];
+    if (gym < 6) void p.art['m1Cup' + gym];
+    if (s.islands.cleared.every((n, i) => i === gym || n === 10)) void p.art.m1Grand;
+  }
   const rows = goalsFor(slot)
     .map(({ label }, i) => ({ label, done: !!(state & (1 << i)) }))
     .filter((v) => !replay || !v.done);
@@ -385,80 +392,81 @@ export function stageCard(
   p.g.save();
   const raise = enter(since / 270);
   p.g.globalAlpha *= raise;
-  p.g.translate(0, 22 * (1 - raise));
-  const y = 950;
-  const { party, aurora } = s.islands.m1;
-  const cup = cupLevel(s.islands, gym) || (node === 9 ? (n === 29 ? 2 : 1) : 0);
-  const bonus = cupBalls[chestTier(slot)];
-  const extra = cup * bonus + (party ? partyBalls : 0);
-  const canMaster = cup === 1 && n + rows.filter((row) => !row.done).length === 30;
-  const perk = [
-    slot === 0 && !replay ? '单指拖动跑位 · 靠近来球自动回击' : '',
-    slot === 4 && !hasVenue(s.circuit, 1, s.islands.cleared[0]) ? '赢球解锁日落' : '',
-    slot === 9 && !hasVenue(s.circuit, 2, s.islands.cleared[0]) ? '夺杯解锁星夜' : '',
-    aurora ? '极光 ' + aurora + ' 胜' : '',
-    party ? '庆典 ' + party + ' 胜' : '',
-    extra ? (party ? '宝箱' : '奖杯') + ' +' + extra + ' 球' + (canMaster ? '，满星 +' + (extra + bonus) : '') : '',
-  ].filter(Boolean).join('  ');
-  shell(p, ui.margin, y, 900 - ui.margin * 2, 614);
-  const profile=tourProfile(slot);
-  const main=s.events[info.event]?.[0] || '基础球场';
-  const eventName=slot===99?'六种事件轮换':profile.secondary>=0&&profile.secondary!==info.event
-    ? main+' / '+s.events[profile.secondary][0]+' 交替'
-    : main;
-  p.ink('第' + (node + 1) + '关 · ' + profile.name, 450, y + (perk ? 43 : 60), ui.section, white, 734);
-  p.text(
-    eventName + '  ·  ' + info.length + ' 分制',
-    450,
-    y + (perk ? 89 : 117),
-    31,
-    cyan,
-    725,
-  );
-  if (perk) p.text(perk, 450, y + 131, 30, '#ffeb82', 740);
-  const top = y + 164;
-  p.panel(68, top, 764, 283, 26, p.grad(0, top, 0, top + 283, '#f9feff', '#d5efff'), '#04183d', 5);
-  if (!rows.length) {
-    for (let j = 0; j < 3; j++) {
-      const u = enter((since - 72 - j * 80) / 270);
-      const starX = 368 + j * 82;
-      icon(p, 'sys', 1, starX, top + 66, 82 * u + 12 * Math.sin(u * Math.PI));
-      twinkle(p, starX + 20, top + 53, 19, since, 250 + j * 120);
+  p.shiftY(22 * (1 - raise), () => {
+    const y = 950;
+    const { party, aurora } = s.islands.m1;
+    const cup = cupLevel(s.islands, gym) || (node === 9 ? (n === 29 ? 2 : 1) : 0);
+    const bonus = cupBalls[chestTier(slot)];
+    const extra = cup * bonus + (party ? partyBalls : 0);
+    const canMaster = cup === 1 && n + rows.filter((row) => !row.done).length === 30;
+    const perk = [
+      slot === 0 && !replay ? '单指拖动跑位 · 靠近来球自动回击' : '',
+      slot === 4 && !hasVenue(s.circuit, 1, s.islands.cleared[0]) ? '赢球解锁日落' : '',
+      slot === 9 && !hasVenue(s.circuit, 2, s.islands.cleared[0]) ? '夺杯解锁星夜' : '',
+      aurora ? '极光 ' + aurora + ' 胜' : '',
+      party ? '庆典 ' + party + ' 胜' : '',
+      extra ? (party ? '宝箱' : '奖杯') + ' +' + extra + ' 球' + (canMaster ? '，满星 +' + (extra + bonus) : '') : '',
+    ].filter(Boolean).join('  ');
+    shell(p, ui.margin, y, 900 - ui.margin * 2, 614);
+    const profile=tourProfile(slot);
+    const main=s.events[info.event]?.[0] || '基础球场';
+    const eventName=slot===99?'六种事件轮换':profile.secondary>=0&&profile.secondary!==info.event
+      ? main+' / '+s.events[profile.secondary][0]+' 交替'
+      : main;
+    p.ink('第' + (node + 1) + '关 · ' + profile.name, 450, y + (perk ? 43 : 60), ui.section, white, 734);
+    p.text(
+      eventName + '  ·  ' + info.length + ' 分制',
+      450,
+      y + (perk ? 89 : 117),
+      31,
+      cyan,
+      725,
+    );
+    if (perk) p.text(perk, 450, y + 131, 30, '#ffeb82', 740);
+    const top = y + 164;
+    p.panel(68, top, 764, 283, 26, p.grad(0, top, 0, top + 283, '#f9feff', '#d5efff'), '#04183d', 5);
+    if (!rows.length) {
+      for (let j = 0; j < 3; j++) {
+        const u = enter((since - 72 - j * 80) / 270);
+        const starX = 368 + j * 82;
+        icon(p, 'sys', 1, starX, top + 66, 82 * u + 12 * Math.sin(u * Math.PI));
+        twinkle(p, starX + 20, top + 53, 19, since, 250 + j * 120);
+      }
     }
-  }
-  const rowH = rows.length === 3 ? 93 : rows.length === 2 ? 74 : 136;
-  rows.forEach(({ label, done }, i) => {
-    const cy = top + rowH * (i + 0.5);
-    if (i) p.rect(112, cy - rowH / 2, 674, 2, '#94b7d7');
-    const fade = enter((since - 70 - i * 63) / 240);
-    p.g.save();
-    p.g.globalAlpha *= fade;
-    p.g.translate(28 * (1 - fade), 0);
-    icon(p, 'sys', done ? 1 : 2, 155, cy, 62 * (1 + 0.15 * Math.sin(fade * Math.PI)));
-    p.text(label, 211, cy, ui.body, done ? '#287156' : '#102653', 507, 'left');
-    if (done) icon(p, 'sys', 7, 754, cy, 48);
-    p.g.restore();
+    const rowH = rows.length === 3 ? 93 : rows.length === 2 ? 74 : 136;
+    rows.forEach(({ label, done }, i) => {
+      const cy = top + rowH * (i + 0.5);
+      if (i) p.rect(112, cy - rowH / 2, 674, 2, '#94b7d7');
+      const fade = enter((since - 70 - i * 63) / 240);
+      p.g.save();
+      p.g.globalAlpha *= fade;
+      p.g.translate(28 * (1 - fade), 0);
+      icon(p, 'sys', done ? 1 : 2, 155, cy, 62 * (1 + 0.15 * Math.sin(fade * Math.PI)));
+      p.text(label, 211, cy, ui.body, done ? '#287156' : '#102653', 507, 'left');
+      if (done) icon(p, 'sys', 7, 754, cy, 48);
+      p.g.restore();
+    });
+    if (rows.length < 3) {
+      const cy = top + 215;
+      p.rect(108, top + 148, 684, 3, '#8fbada');
+      const msg = ready ? '领取奖励' : n === 30 ? '查看奖励' : '再得 ' + (goal - n) + ' 星解锁';
+      p.text(msg, 129, cy, 32, '#0e58aa', 220, 'left');
+      paintReward(p, reward, 388, cy, 96);
+      p.text(reward.label, 458, cy, ui.body, '#081e4d', 287, 'left');
+      p.text('›', 772, cy, ui.section, '#215587');
+      p.hit(84, top + 148, 732, 123, rewards);
+    }
+    p.button(
+      68,
+      ui.footerY - 19,
+      764,
+      ui.buttonH,
+      replay ? (rows.length ? '补星挑战' : '再次挑战') : '开始挑战',
+      start,
+      'gold',
+      ui.button,
+    );
   });
-  if (rows.length < 3) {
-    const cy = top + 215;
-    p.rect(108, top + 148, 684, 3, '#8fbada');
-    const msg = ready ? '领取奖励' : n === 30 ? '查看奖励' : '再得 ' + (goal - n) + ' 星解锁';
-    p.text(msg, 129, cy, 32, '#0e58aa', 220, 'left');
-    paintReward(p, reward, 388, cy, 96);
-    p.text(reward.label, 458, cy, ui.body, '#081e4d', 287, 'left');
-    p.text('›', 772, cy, ui.section, '#215587');
-    p.hit(84, top + 148, 732, 123, rewards);
-  }
-  p.button(
-    68,
-    ui.footerY - 19,
-    764,
-    ui.buttonH,
-    replay ? (rows.length ? '补星挑战' : '再次挑战') : '开始挑战',
-    start,
-    'gold',
-    ui.button,
-  );
   p.g.restore();
 }
 
@@ -1142,7 +1150,8 @@ export class M1Isles {
       twinkle(p, master ? 329 : 267, middle - 101, 31, t, 569);
       twinkle(p, master ? 588 : 640, middle + 45, 26, t, 1030);
     } else {
-      if (elite) {
+      // The same gym's atlas trophy is always available, even offline.
+      if (elite || !p.art['m1Cup' + gymIsland(gym)]) {
         const appear = enter((t - 85) / 420);
         const rise = p.motion ? 8 * Math.sin(t / 330) : 0;
         spotlight(p, 450, 650, 369, false, t);

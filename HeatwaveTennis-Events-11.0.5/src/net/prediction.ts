@@ -1,4 +1,5 @@
-import { clamp, footwork } from '../core/data';
+import { clamp } from '../core/data';
+import { roomSpeed } from '../core/movement';
 import type { Match } from '../core/match';
 import type { Ball } from '../core/types';
 
@@ -137,7 +138,9 @@ export function createPrediction() {
       game.time - game.fall[0] < 0.65 ||
       game.time - game.dive[0] < 0.32 ||
       game.time - game.strokes[0] < 0.09 ||
-      game.growth[0].push > 0.06
+      game.growth[0].push > 0.06 ||
+      Math.abs(game.growth[0].sidePush || 0) > 0.06 ||
+      game.time < game.growth[0].slide10
     ) {
       inputs.length = 0;
       x = game.x;
@@ -147,23 +150,32 @@ export function createPrediction() {
     // Replay only the inputs that are likely to be in flight. The predicted
     // displacement is bounded even if the server rejects all movement.
     const length = Math.max(1, Math.hypot(dx, dz));
-    const speed = (9.1 * footwork(game.hero)) / length;
+    const idle = dx === 0 && dz === 0;
+    const speed = idle ? 0 : roomSpeed(game, dx) / length;
     const vx = dx * speed,
       vz = dz * speed;
     const from = now - clamp((game.lan.ping ?? 52) + age, 16, 145);
+    const prior = inputs[inputs.length - 1];
+    const turning = prior && prior.vx * vx + prior.vz * vz < 0;
     if (dt) inputs.push({ start: now - dt * 1000, end: now, vx, vz });
     while (inputs.length && (inputs[0].end <= from || inputs.length > 32)) inputs.shift();
     let targetX = game.x,
       targetZ = game.z;
     const weight = clamp((220 - age) / 110, 0, 1);
+    let inFlight = false;
     for (const input of inputs) {
+      if (input.vx || input.vz) inFlight = true;
       const duration = ((input.end - Math.max(input.start, from)) * weight) / 1000;
       targetX += input.vx * duration;
       targetZ += input.vz * duration;
     }
     x += vx * dt * weight;
     z += vz * dt * weight;
-    const correction = 1 - Math.exp(-dt * 20);
+    // Old packets can still describe the sprint for one round trip. Plant
+    // on release and let the first reversed stride win over stale corrections.
+    // A late/stalled socket must still converge to the authoritative position.
+    const hold = weight === 1 && (turning || (idle && inFlight));
+    const correction = hold ? 0 : 1 - Math.exp(-dt * (idle ? 46 : 20));
     x += (targetX - x) * correction;
     z += (targetZ - z) * correction;
     const displacement = Math.hypot(x - game.x, z - game.z);

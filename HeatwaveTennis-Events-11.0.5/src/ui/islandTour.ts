@@ -344,7 +344,7 @@ export class Voyage {
       336 - p.view.top - p.edge,
       p.grad(0, -p.edge, 0, 336 - p.edge, '#0094fc', '#01a9fc', '#03b9fadb', '#02baff00'),
     );
-    p.shiftY(-p.edge, () => {
+    p.shiftY(-p.edge - 30 * p.entry(), () => {
       p.backButton(back);
       if (p.art.islandUI) {
         g.save();
@@ -357,7 +357,7 @@ export class Voyage {
     });
     const rewards = () => this.rewards(this.gym);
     if (stage) {
-      p.shiftY(-p.edge, () => {
+      p.shift(26 * p.entry(55), -p.edge - 8 * p.entry(55), () => {
         portrait(p, island, 799, 90, 111, true);
         const elite = island < 4 && unlocked(s.islands, island + 6);
         if (elite)
@@ -378,12 +378,12 @@ export class Voyage {
           );
         rewardRail(p, s, this.gym, elite ? 238 : 151, 175, elite ? 614 : 598, rewards);
       });
-      p.shiftY(p.edge, () => {
+      p.shiftY(p.edge + 34 * p.entry(30), () => {
         p.hit(32, 945, 836, 648, () => {});
         stageCard(p, s, this.gym, this.node, () => this.proceed(s, true, act, open), rewards, this.cardAt);
       });
     } else {
-      p.shiftY(-p.edge, () => {
+      p.shift(26 * p.entry(55), -p.edge - 8 * p.entry(55), () => {
         const down = p.hit(740, 18, 145, 141, () => open('boxes'));
         const full = s.islands.boxes.length >= 4 || !!s.islands.pending;
         if (full) {
@@ -408,7 +408,7 @@ export class Voyage {
         p.ink('奖杯', 166, 200, ui.body);
         rewardRail(p, s, this.gym, 255, 164, 597, rewards);
       });
-      p.shiftY(p.edge, () => {
+      p.shiftY(p.edge + 34 * p.entry(60), () => {
         p.panel(18, 1410, 864, 167, 49, '#08173c', edge, 7);
         p.panel(24, 1414, 852, 150, 43, p.grad(0, 1414, 0, 1560, '#2452a0', '#071839'), '#83c8fa', 5);
         p.ink(gymTitle(this.gym), 213, 1460, ui.section, white, 337);

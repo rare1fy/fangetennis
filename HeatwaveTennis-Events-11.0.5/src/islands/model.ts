@@ -1,10 +1,74 @@
-import * as T from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import * as T from "three";
 
 type Triplet = [number, number, number];
 export const tau = Math.PI * 2;
 type XYZ = [number, number, number];
 export type Animation = (t: number) => void;
+
+// Parts only consumes these two attributes. The index is read-only, even when a
+// caller scales or bends its copy before adding it to a batch.
+export function copyShape(source: T.BufferGeometry) {
+  const g = new T.BufferGeometry();
+  g.setIndex(source.index);
+  g.setAttribute("position", source.attributes.position.clone());
+  g.setAttribute("normal", source.attributes.normal.clone());
+  return g;
+}
+
+// One bevel segment on each edge. The toy shader doesn't use UVs, so the six
+// faces share their rounded edges and corners (56 vertices instead of 324).
+function bevelTemplate() {
+  const grid = new T.BoxGeometry(1, 1, 1, 3, 3, 3);
+  const positions = grid.attributes.position;
+  const unique = new Map<string, number>();
+  const normals: number[] = [];
+  const indices: number[] = [];
+  const v = new T.Vector3();
+  for (const index of grid.index!.array) {
+    v.fromBufferAttribute(positions, index);
+    const key = v.toArray().join(",");
+    let i = unique.get(key);
+    if (i === undefined) {
+      i = unique.size;
+      unique.set(key, i);
+      v.set(
+        v.x - Math.sign(v.x) / 6,
+        v.y - Math.sign(v.y) / 6,
+        v.z - Math.sign(v.z) / 6,
+      ).normalize();
+      normals.push(v.x, v.y, v.z);
+    }
+    indices.push(i);
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setIndex(indices);
+  geometry.setAttribute("position", new T.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("normal", new T.Float32BufferAttribute(normals, 3));
+  return { geometry, normals };
+}
+let bevels: ReturnType<typeof bevelTemplate>;
+let cube: T.BoxGeometry,
+  sphereSmall: T.SphereGeometry,
+  sphereLarge: T.SphereGeometry;
+function boxShape(w: number, h: number, d: number, bevel: number) {
+  if (!bevel) return copyShape((cube ??= new T.BoxGeometry())).scale(w, h, d);
+  const { geometry, normals } = (bevels ??= bevelTemplate());
+  const g = copyShape(geometry);
+  const p = g.attributes.position;
+  const radius = Math.min(w / 2, h / 2, d / 2, bevel);
+  for (let i = 0; i < p.count; i++) {
+    const x = normals[i * 3],
+      y = normals[i * 3 + 1],
+      z = normals[i * 3 + 2];
+    p.setXYZ(
+      i,
+      (w / 2 - radius) * Math.sign(x) + radius * x,
+      (h / 2 - radius) * Math.sign(y) + radius * y,
+      (d / 2 - radius) * Math.sign(z) + radius * z,
+    );
+  }
+  return g;
+}
 
 /** Lit toy shaders, including highlights on the bevels. Color values are authored in display space. */
 export function toyMaterial() {
@@ -68,14 +132,30 @@ export class Parts {
     const previous = this.mat;
     this.mat = previous
       .clone()
-      .multiply(new T.Matrix4().makeRotationFromEuler(new T.Euler(...r)).setPosition(x, y, z));
+      .multiply(
+        new T.Matrix4()
+          .makeRotationFromEuler(new T.Euler(...r))
+          .setPosition(x, y, z),
+      );
     fn();
     this.mat = previous;
   }
-  piece(geo: T.BufferGeometry, color: number, x: number, y: number, z: number, r: XYZ = [0, 0, 0], flat = 0) {
+  piece(
+    geo: T.BufferGeometry,
+    color: number,
+    x: number,
+    y: number,
+    z: number,
+    r: XYZ = [0, 0, 0],
+    flat = 0,
+  ) {
     const m = this.mat
       .clone()
-      .multiply(new T.Matrix4().makeRotationFromEuler(new T.Euler(...r)).setPosition(x, y, z));
+      .multiply(
+        new T.Matrix4()
+          .makeRotationFromEuler(new T.Euler(...r))
+          .setPosition(x, y, z),
+      );
     geo.applyMatrix4(m);
     const k = this.positions.length / 3;
     const pos = geo.attributes.position,
@@ -87,36 +167,64 @@ export class Parts {
       this.colors.push(c.r, c.g, c.b, flat);
     }
     const idx = geo.index;
-    for (let i = 0; i < (idx?.count ?? pos.count); i++) this.indices.push(k + (idx ? idx.getX(i) : i));
+    for (let i = 0; i < (idx?.count ?? pos.count); i++)
+      this.indices.push(k + (idx ? idx.getX(i) : i));
     geo.dispose();
   }
-  box(c: number, x: number, y: number, z: number, w: number, h: number, d: number, bevel = 0, rot?: XYZ) {
-    this.piece(
-      bevel ? new RoundedBoxGeometry(w, h, d, 1, bevel) : new T.BoxGeometry(w, h, d),
-      c,
-      x,
-      y,
-      z,
-      rot,
-    );
+  box(
+    c: number,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    bevel = 0,
+    rot?: XYZ,
+  ) {
+    this.piece(boxShape(w, h, d, bevel), c, x, y, z, rot);
   }
-  sphere(c: number, x: number, y: number, z: number, w: number, h = w, d = w, rot?: XYZ, flat = 0) {
-    this.piece(
-      new T.SphereGeometry(1, w > 16 ? 12 : 8, w > 16 ? 7 : 5).scale(w, h, d),
-      c,
-      x,
-      y,
-      z,
-      rot,
-      flat,
-    );
+  sphere(
+    c: number,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h = w,
+    d = w,
+    rot?: XYZ,
+    flat = 0,
+  ) {
+    const source =
+      w > 16
+        ? (sphereLarge ??= new T.SphereGeometry(1, 12, 7))
+        : (sphereSmall ??= new T.SphereGeometry(1, 8, 5));
+    this.piece(copyShape(source).scale(w, h, d), c, x, y, z, rot, flat);
   }
-  disk(c: number, x: number, y: number, z: number, rt: number, h: number, rb = rt, n = 32, rot?: XYZ) {
+  disk(
+    c: number,
+    x: number,
+    y: number,
+    z: number,
+    rt: number,
+    h: number,
+    rb = rt,
+    n = 32,
+    rot?: XYZ,
+  ) {
     this.piece(new T.CylinderGeometry(rt, rb, h, n), c, x, y, z, rot);
   }
   line(c: number, points: Triplet[], width: number, n = 12, flat = 0) {
     const path = new T.CatmullRomCurve3(points.map((p) => new T.Vector3(...p)));
-    this.piece(new T.TubeGeometry(path, n, width, 7), c, 0, 0, 0, undefined, flat);
+    this.piece(
+      new T.TubeGeometry(path, n, width, 7),
+      c,
+      0,
+      0,
+      0,
+      undefined,
+      flat,
+    );
   }
   // Round the in-plane corners first so the silhouette stays soft in side light.
   relief(
@@ -157,7 +265,15 @@ export class Parts {
     this.piece(geo.translate(0, 0, -depth / 2), c, x, y, z, r);
   }
   // Turn a radial cross-section around the up axis, ordered from bottom to top.
-  lathe(c: number, p: number[][], x = 0, y = 0, z = 0, segments = 56, flat = 0) {
+  lathe(
+    c: number,
+    p: number[][],
+    x = 0,
+    y = 0,
+    z = 0,
+    segments = 56,
+    flat = 0,
+  ) {
     this.piece(
       new T.LatheGeometry(
         p.map(([r, h]) => new T.Vector2(r, h)),
@@ -173,9 +289,9 @@ export class Parts {
   }
   mesh(mat: T.Material) {
     const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3));
-    g.setAttribute('normal', new T.Float32BufferAttribute(this.normals, 3));
-    g.setAttribute('tint', new T.Float32BufferAttribute(this.colors, 4));
+    g.setAttribute("position", new T.Float32BufferAttribute(this.positions, 3));
+    g.setAttribute("normal", new T.Float32BufferAttribute(this.normals, 3));
+    g.setAttribute("tint", new T.Float32BufferAttribute(this.colors, 4));
     g.setIndex(this.indices);
     return new T.Mesh(g, mat);
   }
@@ -190,7 +306,7 @@ export function bakeLight(group: T.Group) {
   const list: { obj: T.Mesh; g: T.BufferGeometry; data: Float32Array }[] = [];
   const v = new T.Vector3();
   group.traverse((m) => {
-    if (!(m instanceof T.Mesh) || !['Symbol', 'Court'].includes(m.name)) return;
+    if (!(m instanceof T.Mesh) || !["Symbol", "Court"].includes(m.name)) return;
     const g = m.geometry,
       pos = g.attributes.position;
     const buf = new Float32Array(pos.count * 3);
@@ -237,9 +353,15 @@ export function bakeLight(group: T.Group) {
         h = data[j * 3 + 2];
       let occ = 0;
       for (let dx = -1; dx <= 1; dx++)
-        for (let dz = -1; dz <= 1; dz++) if (light[x + dx + (z + dz) * res] > h + 9) occ++;
+        for (let dz = -1; dz <= 1; dz++)
+          if (light[x + dx + (z + dz) * res] > h + 9) occ++;
       const c = 0.022 * occ + 0.105 * Math.max(0, 1 - h / 58);
-      tint.setXYZ(j, tint.getX(j) * (1 - c), tint.getY(j) * (1 - 0.91 * c), tint.getZ(j) * (1 - 0.58 * c));
+      tint.setXYZ(
+        j,
+        tint.getX(j) * (1 - c),
+        tint.getY(j) * (1 - 0.91 * c),
+        tint.getZ(j) * (1 - 0.58 * c),
+      );
     }
   }
 }

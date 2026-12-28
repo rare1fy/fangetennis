@@ -15,6 +15,14 @@ export interface FootPlant {
   landed: boolean;
 }
 
+// A single floor impulse. Direction is in world space, pointing into the spray.
+export interface ShoeImpulse {
+  x: number;
+  z: number;
+  strength: number;
+  braking: boolean;
+}
+
 export const courtScales = [0.64, 0.66, 0.62, 0.58, 0.68, 0.66] as const;
 
 export interface Stride {
@@ -81,6 +89,8 @@ export function createFootwork() {
     anchorX: 0,
     anchorZ: 0,
     running: false,
+    push: { x: 0, z: 0, strength: 0, braking: false },
+    lastPush: -Infinity,
   }));
   return function moveCycle(
     side: number,
@@ -94,12 +104,14 @@ export function createFootwork() {
     const f = footwork[side],
       dt = time - f.t;
     f.ground.landed = false;
+    f.push.strength = 0;
     if (f.t < 0 || dt < 0 || dt > 0.14 || phase !== 'live' || Math.hypot(a - f.x, b - f.z) > 2.1) {
       f.run = f.lean = f.wind = f.forward = f.brake = f.launch = f.sprint = f.back = f.shuffle = 0;
       f.bodyLean = f.brace = 0;
       f.step = f.lastSpeed = 0;
       f.gaitPhase = f.gaitStride = f.gaitSpeed = f.gaitYaw = f.gaitFast = 0;
       f.ground.index = -1;
+      f.lastPush = -Infinity;
       f.anchorX = a;
       f.anchorZ = b;
       f.running = false;
@@ -114,10 +126,19 @@ export function createFootwork() {
         z = (dz * (side ? 1 : -1)) / Math.max(0.001, distance);
       const reversal = f.lean * x + f.forward * z < -0.42;
       const ease = (h: number) => 1 - Math.exp(-dt * h);
-      f.brake *= Math.exp(-dt * 15);
+      f.brake *= Math.exp(-dt * 19);
       f.launch *= Math.exp(-dt * 10);
       const stopped = localSpeed < 0.42 || (distance < 0.04 && localSpeed < f.lastSpeed * 0.23);
       if (f.running && (stopped || reversal)) {
+        // On a cut the loaded shoe plants on the *old* outside edge.
+        if (f.lastSpeed * scale > 4.1 && time - f.lastPush > 0.09) {
+          const n = Math.max(0.01, Math.hypot(f.lean, f.forward));
+          f.push.x = f.lean / n;
+          f.push.z = (f.forward * (side ? 1 : -1)) / n;
+          f.push.strength = Math.min(1, (f.lastSpeed * scale) / 8);
+          f.push.braking = true;
+          f.lastPush = time;
+        }
         f.brake = Math.min(1, f.run);
         f.running = false;
         f.anchorX = a;
@@ -133,15 +154,23 @@ export function createFootwork() {
       if (start) {
         f.running = true;
         f.launch = Math.min(1, speed);
+        if (localSpeed * scale > 4.1 && time - f.lastPush > 0.18) {
+          f.push.x = -x;
+          f.push.z = -z * (side ? 1 : -1);
+          f.push.strength = f.launch * 0.72;
+          f.push.braking = false;
+          f.lastPush = time;
+        }
       }
       const drive = f.running ? clamp(Math.sqrt(speed), 0.23, 1) : 0;
-      f.run += (drive - f.run) * (start ? 0.58 : ease(drive > f.run ? 32 : 29));
+      f.run += (drive - f.run) * (start ? 0.64 : ease(drive > f.run ? 36 : 46));
       if (f.run < 0.015) f.run = 0;
-      f.lean += ((f.running ? x : 0) - f.lean) * ease(reversal ? 38 : 21);
-      f.forward += ((f.running ? z : 0) - f.forward) * ease(reversal ? 38 : 21);
+      const response = ease(reversal ? 42 : f.running ? 24 : 38);
+      f.lean += ((f.running ? x : 0) - f.lean) * response;
+      f.forward += ((f.running ? z : 0) - f.forward) * response;
       // The feet can reverse in one frame, but the torso and carried
       // racket need a few frames to settle into a turn or an abrupt stop.
-      f.bodyLean += (f.lean - f.bodyLean) * ease(18);
+      f.bodyLean += (f.lean - f.bodyLean) * ease(f.brake > 0.1 ? 22 : 20);
       f.brace += (f.brake - f.brace) * ease(24);
       f.sprint += (clamp((speed - 0.44) / 0.67, 0, 1) * drive - f.sprint) * ease(17);
       f.shuffle += (clamp((Math.abs(x) - 0.45) * 2, 0, 1) * drive - f.shuffle) * ease(18);

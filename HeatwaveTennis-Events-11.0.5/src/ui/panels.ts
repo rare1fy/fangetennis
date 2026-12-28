@@ -96,7 +96,7 @@ function confirmExit(p: Paint, state: PanelState, act: Command) {
   dialog(p, '退出比赛？', '退出后，本场比赛无法继续', 3, '退出比赛', () => {
     cancel();
     act('home');
-  }, cancel);
+  }, cancel, p.now - state.popupAt);
 }
 
 export function settings(
@@ -132,22 +132,28 @@ export function settings(
   const yy = (live ? 426 : 278) - lift;
   p.veil(-56, yy - 54, 1012, 107);
   p.ink(live ? sub : '常用功能', 83, yy, 43, '#fff', 440, 'left');
-  if (!live) settingsLink(p, 418 - lift * 0.84, 2, '玩法说明与融合练习', () => open('help'));
+  if (!live) p.shift(-60 * p.entry(10), 0, () =>
+    settingsLink(p, 418 - lift * 0.84, 2, '玩法说明与融合练习', () => open('help')),
+  );
   const down = p.hit(544, yy - 54, 307, 108, () => act('hideRivalStickers'));
   const row = yy + (down ? 4 : 0);
   p.ink('对手贴纸', 646, row, 32, '#fff', 167);
   p.panel(737, row - 21, 92, 42, 21, s.hideRivalStickers ? '#5d759c' : '#7acd34');
   p.circle(s.hideRivalStickers ? 758 : 808, row, 16, '#fff');
   p.text(s.hideRivalStickers ? '关' : '开', s.hideRivalStickers ? 799 : 766, row, 26, '#061944', 38);
-  settingsLink(p, 566 - lift * 0.6, -1, '球场事件', () => open('events'));
-  settingsLink(p, 714 - lift * 0.34, live ? 3 : 1, live ? '导师席' : '我的战绩', () => open(live ? 'mentor' : 'stats'));
+  p.shift(-60 * p.entry(45), 0, () =>
+    settingsLink(p, 566 - lift * 0.6, -1, '球场事件', () => open('events')),
+  );
+  p.shift(-60 * p.entry(80), 0, () =>
+    settingsLink(p, 714 - lift * 0.34, live ? 3 : 1, live ? '导师席' : '我的战绩', () => open(live ? 'mentor' : 'stats')),
+  );
   const extra = p.edge * 0.22;
   p.veil(-116, 850 - extra, 1132, 528 + extra * 4.7);
   soundSwitch(p, state, act, 'music', s.music, 101, 930);
   soundSwitch(p, state, act, 'sound', s.sound, 479, 930);
-  const cameraY = 1060 + extra;
-  const qualityY = 1190 + extra * 2;
-  const motionY = 1320 + extra * 3;
+  const cameraY = 1060 + extra + 18 * p.entry(72);
+  const qualityY = 1190 + extra * 2 + 18 * p.entry(96);
+  const motionY = 1320 + extra * 3 + 18 * p.entry(120);
   settingLabel(p, 11, '镜头', cameraY);
   choices(p, state, 'follow', cameraY, ['跟随', '固定'], s.follow ? 0 : 1, (j) => act('follow', 1 - j));
   settingLabel(p, 9, '画质', qualityY);

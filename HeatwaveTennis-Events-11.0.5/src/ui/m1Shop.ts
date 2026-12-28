@@ -236,7 +236,7 @@ function wallet(p: Paint, s: ScreenState) {
   p.ink(s.islands.m1.balls, 806, 72, 40, white, 104);
 }
 function shopTitle(p: Paint, s: ScreenState, title: string, back: () => void, home = false) {
-  p.shiftY(-p.edge, () => {
+  p.shiftY(-p.edge - 32 * p.entry(), () => {
     p.backButton(back);
     if (home) icon(p, 'sys', 0, 213, 76, 96);
     p.ink(
@@ -390,11 +390,12 @@ export class M1Shop {
     cards.forEach((item, i) => {
       const x = 67 + 391 * (i % 2),
         cy = 689 + (h + 17) * Math.floor(i / 2) + (cards.length <= 2 ? 136 : 0);
-      const pressed = p.hit(x, cy, 375, h, () => this.open(item));
       const v = rise((age - 48 * i) / 325),
         g = p.g;
+      const pressed = p.hit(x, cy + (1 - v) * 49, 375, h, () => this.open(item));
       g.save();
-      g.globalAlpha *= v;
+      // Keep the catalogue visible and tappable on the first presented frame.
+      g.globalAlpha *= 0.58 + 0.42 * v;
       g.translate(0, (1 - v) * 49 + (pressed ? 6 : 0));
       p.panel(x, cy, 375, h, 28, p.grad(0, cy, 0, cy + h, '#13418ee8', '#071f56ed'), '#65adfc', 3);
       p.ink(item.name, x + 188, cy + 40, 36, white, 330);
@@ -436,7 +437,7 @@ export class M1Shop {
     ['精选', '海岛限定', '贴纸'].forEach((title, i) =>
       p.button(
         36 + i * 281,
-        ui.footerY + p.edge,
+        ui.footerY + p.edge + 42 * p.entry(65 + 30 * i),
         265,
         ui.buttonH,
         title,
@@ -699,8 +700,9 @@ export class M1Shop {
   draw(p: Paint, s: ScreenState, close: () => void, goStickers: () => void, goChallenge: () => void) {
     if (this.since < 0) this.since = p.now;
     const age = p.motion ? p.now - this.since : 1e5;
-    p.backplate();
-    shopScene(p, this.view === 'browse');
+    // The opaque stall covers the full viewport, including the safe area.
+    if (p.art.shopStand) shopScene(p, this.view === 'browse');
+    else p.backplate();
     if (this.view === 'browse') this.browse(p, s, close, age);
     else if (this.view === 'detail') this.detail(p, s, age, goStickers, goChallenge);
     else this.success(p, s, age, goStickers);

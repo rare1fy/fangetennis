@@ -1,11 +1,20 @@
-import { coast, rock } from './coast';
-import { caldera, station, iceCave, farm, castle, temple } from './architecture';
-import * as T from 'three';
-import { Parts, bakeLight, tau, type Animation } from './model';
+import { coast, rock } from "./coast";
+import {
+  caldera,
+  station,
+  iceCave,
+  farm,
+  castle,
+  temple,
+} from "./architecture";
+import * as T from "three";
+import { Parts, bakeLight, tau, type Animation } from "./model";
 
 const GOLD = 0xffcf02,
   MILK = 0xfffcfa;
-const pitches = [0xff4630, 0xffbe00, 0x11a4fb, 0x54cd18, 0x933fea, 0xffb217, 0xfc5d52];
+const pitches = [
+  0xff4630, 0xffbe00, 0x11a4fb, 0x54cd18, 0x933fea, 0xffb217, 0xfc5d52,
+];
 
 function court(b: Parts, i: number) {
   b.local(22, 66, 54, [0, 0.32, 0], () => {
@@ -67,7 +76,8 @@ function volcano(b: Parts) {
       y = pos.getY(j),
       z = pos.getZ(j);
     const a = Math.atan2(z, x),
-      drip = 20 - 38 * Math.pow(0.5 + 0.5 * Math.cos(a * 7 + Math.cos(4 * a)), 2.2);
+      drip =
+        20 - 38 * Math.pow(0.5 + 0.5 * Math.cos(a * 7 + Math.cos(4 * a)), 2.2);
     const dy = drip * Math.max(0, (100 - y) / 52);
     const s = 1 - dy * 0.0046;
     pos.setXYZ(j, x * s, y + dy, z * s);
@@ -78,7 +88,14 @@ function volcano(b: Parts) {
   b.sphere(0xffed62, -8, 112, 2, 15, 2, 12, undefined, 0.85);
 }
 function ice(b: Parts) {
-  const spike = (x: number, y: number, z: number, r: number, h: number, angle: number) => {
+  const spike = (
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    h: number,
+    angle: number,
+  ) => {
     b.local(x, y, z, [0, 0.19, angle], () => {
       const shape = new T.LatheGeometry(
         [
@@ -233,18 +250,24 @@ function star(b: Parts) {
     return [Math.sin(a) * r, Math.cos(a) * r];
   });
   b.relief(0xffc006, points, 13, 28, 10, 0, 0, 0, [0, 0.15, -0.13]);
-  b.piece(new T.TorusGeometry(146, 5.5, 9, 60).scale(1, 0.37, 1), 0xff9f00, 0, 0, 5, [0.96, 0.39, 0.46]);
+  b.piece(
+    new T.TorusGeometry(146, 5.5, 9, 60).scale(1, 0.37, 1),
+    0xff9f00,
+    0,
+    0,
+    5,
+    [0.96, 0.39, 0.46],
+  );
   b.sphere(0xfff6ac, 121, 78, 29.6, 11);
 }
 
-export function makeIsland(i: number, mat: T.Material) {
+export function makeIsland(i: number, mat: T.Material, group = new T.Group()) {
   const b = new Parts(),
-    group = new T.Group(),
     updates: Animation[] = [];
   coast(b, i);
   court(b, i);
   const landmark = new T.Group();
-  landmark.name = 'Landmark';
+  landmark.name = "Landmark";
   group.add(landmark);
   landmark.position.set(-16, 66, -90);
   const v = new Parts(),
@@ -258,12 +281,14 @@ export function makeIsland(i: number, mat: T.Material) {
         puff.sphere(j % 2 ? 0x865273 : 0xb37670, 0, 0, 0, 17, 15, 17);
         puff.sphere(0xe9ad8a, -9, 4, 2, 12, 11, 11);
         const ash = puff.mesh(mat);
-        ash.name = 'Puff' + j;
+        ash.name = "Puff" + j;
         landmark.add(ash);
         updates.push((t) => {
           const f = (t * 0.5 + j * 0.25) % 1;
           ash.position.set(46 * f * f - 3, 131 + 67 * f, -8 - 22 * f);
-          ash.scale.setScalar(0.001 + Math.sin(f * Math.PI) * (0.75 + 0.86 * f));
+          ash.scale.setScalar(
+            0.001 + Math.sin(f * Math.PI) * (0.75 + 0.86 * f),
+          );
         });
       }
       landmark.position.z = -98;
@@ -304,7 +329,7 @@ export function makeIsland(i: number, mat: T.Material) {
         p.disk(0x66cfee, 0, 3, 0, r, 11, 0.89 * r, 6);
         p.disk(0xeeffff, 0, 9, 0, r * 0.97, 3, r, 6);
         const g = p.mesh(mat);
-        g.name = 'Floe' + j;
+        g.name = "Floe" + j;
         group.add(g);
         updates.push((t) => {
           const a = t * 1.3 + 2 * j;
@@ -325,7 +350,7 @@ export function makeIsland(i: number, mat: T.Material) {
       landmark.position.set(-36, 66, -79);
       landmark.scale.setScalar(0.93);
       const blades = extra.mesh(mat);
-      blades.name = 'Blades';
+      blades.name = "Blades";
       landmark.add(blades);
       blades.position.set(0, 107, 68);
       updates.push((t) => (blades.rotation.z = 0.72 - 0.54 * t));
@@ -339,7 +364,7 @@ export function makeIsland(i: number, mat: T.Material) {
       landmark.rotation.x = -0.35;
       landmark.position.y += 104;
       const spiral = extra.mesh(mat);
-      spiral.name = 'Swirl';
+      spiral.name = "Swirl";
       landmark.add(spiral);
       spiral.position.z = 13;
       for (let k = 0; k < 3; k++) {
@@ -347,7 +372,7 @@ export function makeIsland(i: number, mat: T.Material) {
         rock(gem, 0x9954e6, 0, 0, 0, 12, 21, 14, 0.4);
         gem.disk(0xffc443, 0, 7, 0, 13, 3, 14, 6);
         const crystal = gem.mesh(mat);
-        crystal.name = 'Crystal' + k;
+        crystal.name = "Crystal" + k;
         group.add(crystal);
         updates.push((t) => {
           const a = t * 0.68 + (tau * k) / 3;
@@ -405,8 +430,8 @@ export function makeIsland(i: number, mat: T.Material) {
   }
   const podium = b.mesh(mat),
     symbol = v.mesh(mat);
-  podium.name = 'Court';
-  symbol.name = 'Symbol';
+  podium.name = "Court";
+  symbol.name = "Symbol";
   group.add(podium);
   landmark.add(symbol);
   updates.forEach((fn) => fn(0));

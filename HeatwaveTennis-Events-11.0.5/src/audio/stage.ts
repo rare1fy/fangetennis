@@ -181,6 +181,7 @@ export function makeCourtAudio(ctx: AudioContext) {
     if (!p.secondBounce && (p.finisher ?? -1) >= 0) element(p.element, 0.026, 0.09, (p.tx ?? 0) * 0.045);
   }
 
+  let lastPlant = -5;
   const lastStep = [-5, -5],
     foot = [0, 1];
   function cue(name: string, n = 0) {
@@ -237,6 +238,11 @@ export function makeCourtAudio(ctx: AudioContext) {
       case 'loss':
         play('loss', n ? .24:.31);
         if(n)play(n===2?'sayClose':'sayLoss',.56,1,.34);
+        break;
+      case 'plant':
+        if (now - lastPlant < 0.24) return;
+        lastPlant = now;
+        play('shoe', 0.115 * duck, 1.14 * variation(0.036), 0, n * 0.06);
         break;
       case 'step':
       case 'farStep': {

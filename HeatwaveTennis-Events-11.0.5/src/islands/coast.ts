@@ -1,5 +1,7 @@
-import * as T from 'three';
-import { Parts, tau } from './model';
+import * as T from "three";
+import { Parts, copyShape, tau } from "./model";
+
+let stone: T.BufferGeometry, frond: T.SphereGeometry;
 
 export function rock(
   b: Parts,
@@ -12,18 +14,30 @@ export function rock(
   d: number,
   angle: number,
 ) {
-  const section = [
-    [0, 0],
-    [1, 0],
-    [0.88, 0.77],
-    [0.65, 0.97],
-    [0.29, 1],
-    [0, 1],
-  ];
-  const geo = new T.LatheGeometry(
-    section.map(([r, v]) => new T.Vector2(r, v)),
-    7,
-  ).toNonIndexed();
+  if (!stone) {
+    const section = [
+      [0, 0],
+      [1, 0],
+      [0.88, 0.77],
+      [0.65, 0.97],
+      [0.29, 1],
+      [0, 1],
+    ];
+    const lathe = new T.LatheGeometry(
+      section.map(([r, v]) => new T.Vector2(r, v)),
+      7,
+    );
+    // Both ends meet the axis. Each segment has one collapsed triangle per
+    // pole, which needn't be copied into every flat-shaded rock on the map.
+    const indices = lathe.index!.array;
+    const stride = 6 * (section.length - 1);
+    const faces: number[] = [];
+    for (let i = 0; i < indices.length; i += stride) {
+      faces.push(...indices.subarray(i + 3, i + stride - 3));
+    }
+    stone = lathe.setIndex(faces).toNonIndexed();
+  }
+  const geo = copyShape(stone);
   const pos = geo.attributes.position;
   for (let k = 0; k < pos.count; k++) {
     const X = pos.getX(k),
@@ -52,7 +66,9 @@ export function shore(i: number, a: number) {
     z = Math.cos(a),
     phase = i * 2.4;
   const spur =
-    Math.sin(3 * a + phase) * 0.07 + Math.cos(5 * a - phase) * 0.055 + Math.cos(9 * a + phase) * 0.037;
+    Math.sin(3 * a + phase) * 0.07 +
+    Math.cos(5 * a - phase) * 0.055 +
+    Math.cos(9 * a + phase) * 0.037;
   const flat = Math.pow(Math.abs(x), 4) + Math.pow(Math.abs(z), 4);
   return (1 + spur) * (1 + 0.1 * (1 - flat));
 }
@@ -80,9 +96,14 @@ function headland(b: Parts, i: number) {
           s = Math.sin(a),
           c = Math.cos(a);
         const beach = Math.pow(Math.max(0, Math.cos(2 * a + 0.8 + i * 1.2)), 3);
-        const r = rad * (1 + (shore(i, a) - 1) * (k < 6 ? 1 : 0.55)) + (k === 1 || k === 2 ? beach * 17 : 0);
+        const r =
+          rad * (1 + (shore(i, a) - 1) * (k < 6 ? 1 : 0.55)) +
+          (k === 1 || k === 2 ? beach * 17 : 0);
         const h =
-          height + (k >= 3 && k <= 6 ? 5 * Math.sin(a * 4 + i) + 2 * Math.sin(a * 11) - beach * 9 : 0);
+          height +
+          (k >= 3 && k <= 6
+            ? 5 * Math.sin(a * 4 + i) + 2 * Math.sin(a * 11) - beach * 9
+            : 0);
         return [s * r * 1.016, h, c * r * 0.97];
       }),
     );
@@ -103,7 +124,10 @@ function headland(b: Parts, i: number) {
   for (let k = 0; k < rings.length - 1; k++) {
     const geo = new T.BufferGeometry(),
       idx: number[] = [];
-    geo.setAttribute('position', new T.Float32BufferAttribute([...rings[k], ...rings[k + 1]].flat(), 3));
+    geo.setAttribute(
+      "position",
+      new T.Float32BufferAttribute([...rings[k], ...rings[k + 1]].flat(), 3),
+    );
     for (let j = 0; j < n; j++) {
       const t = (j + 1) % n;
       if (k > 0) idx.push(j, t, j + n);
@@ -114,7 +138,14 @@ function headland(b: Parts, i: number) {
     b.piece(geo, colors[k], 0, 0, 0, undefined, k >= 6 ? -1 : 0);
   }
 }
-function shrub(b: Parts, x: number, z: number, r: number, c: number, high: number) {
+function shrub(
+  b: Parts,
+  x: number,
+  z: number,
+  r: number,
+  c: number,
+  high: number,
+) {
   b.sphere(c, x, 65, z, r, r * 0.81, r * 0.88);
   b.sphere(high, x - r * 0.7, 68, z + r * 0.2, r * 0.7, r * 0.77, r * 0.65);
   b.sphere(high, x + r * 0.62, 65, z + r * 0.41, r * 0.7, r * 0.58, r * 0.64);
@@ -135,11 +166,16 @@ function palm(b: Parts, x: number, z: number, h: number, d: number, i: number) {
   for (let j = 0; j < 7; j++) {
     b.local(x + d * h * 0.31, 66 + h, z, [0, (j * tau) / 7, 0], () => {
       const k = ((1 + 0.12 * Math.sin(4 * j)) * h) / 68;
-      const geo = new T.SphereGeometry(1, 9, 5);
+      const geo = copyShape((frond ??= new T.SphereGeometry(1, 9, 5)));
       const p = geo.attributes.position;
       for (let u = 0; u < p.count; u++) {
         const v = p.getX(u) * 0.5 + 0.5;
-        p.setXYZ(u, 52 * v * k, (p.getY(u) * 5 + 42 * v - 62 * v * v) * k, p.getZ(u) * 12 * k);
+        p.setXYZ(
+          u,
+          52 * v * k,
+          (p.getY(u) * 5 + 42 * v - 62 * v * v) * k,
+          p.getZ(u) * 12 * k,
+        );
       }
       geo.computeVertexNormals();
       b.piece(geo, j % 2 ? c : light, 0, 0, 0);
@@ -159,7 +195,8 @@ function fir(b: Parts, x: number, z: number, h: number) {
 }
 function jetty(b: Parts, x: number, z: number, a: number) {
   b.local(x, 0, z, [0, a, 0], () => {
-    for (let j = 0; j < 7; j++) b.box(j % 2 ? 0xf7b052 : 0xd58941, 0, 22, j * 12, 49, 7, 11, 0);
+    for (let j = 0; j < 7; j++)
+      b.box(j % 2 ? 0xf7b052 : 0xd58941, 0, 22, j * 12, 49, 7, 11, 0);
     for (const s of [-1, 1]) {
       for (const j of [0, 1]) {
         b.disk(0x603921, 23 * s, 18, 66 * j, 5.2, 36, 6, 9);
@@ -187,9 +224,35 @@ export function coast(b: Parts, i: number) {
       z = Math.cos(a),
       w = 0.5 + 0.5 * Math.sin(j * 4.1 + i * 3.4);
     const r = shore(i, a) * 162;
-    if (w < 0.32 || (i === 3 && x > 0 && z > 0.62) || (i === 0 && x < 0 && z > 0.3)) continue;
-    rock(b, w > 0.8 ? dark : c, x * r, 0, z * r * 0.96, 24 + w * 13, 19 + w * 52, 22 + 7 * w, a + 0.32);
-    if (w > 0.72) rock(b, i === 2 ? sand : c, x * (r + 31), 0, z * (r + 29), 21, 24, 15, a - 0.5);
+    if (
+      w < 0.32 ||
+      (i === 3 && x > 0 && z > 0.62) ||
+      (i === 0 && x < 0 && z > 0.3)
+    )
+      continue;
+    rock(
+      b,
+      w > 0.8 ? dark : c,
+      x * r,
+      0,
+      z * r * 0.96,
+      24 + w * 13,
+      19 + w * 52,
+      22 + 7 * w,
+      a + 0.32,
+    );
+    if (w > 0.72)
+      rock(
+        b,
+        i === 2 ? sand : c,
+        x * (r + 31),
+        0,
+        z * (r + 29),
+        21,
+        24,
+        15,
+        a - 0.5,
+      );
   }
   switch (i) {
     case 0:
@@ -234,5 +297,13 @@ export function coast(b: Parts, i: number) {
         shrub(b, s * 129, 15, 18, 0x139147, 0x8ad52c);
       }
   }
-  if (i !== 2 && i !== 3) shrub(b, -83, 93, 13, i === 4 ? 0x7137b5 : 0x228a46, i === 4 ? 0xe185fa : 0x8adf27);
+  if (i !== 2 && i !== 3)
+    shrub(
+      b,
+      -83,
+      93,
+      13,
+      i === 4 ? 0x7137b5 : 0x228a46,
+      i === 4 ? 0xe185fa : 0x8adf27,
+    );
 }

@@ -4,11 +4,12 @@ import { screenFrame, designFrame, prepareBackdrop } from './ui/backdrop';
 import { Paint } from './ui/paint';
 import { loadImages } from './platform/images';
 import { Match } from './core/match';
-import { createPlatform } from './platform';
+import { createPlatform, drawingContext } from './platform';
 import { createRenderer } from './present';
 import { loadLooks } from './present/looks';
-import { createAudio } from './audio';
+import { createAudio, type MusicTrack } from './audio';
 import { createUI } from './ui';
+import { browserTransition } from './ui/browserTransition';
 import { validSlots, saveStickers } from './core/stickers';
 import { drawCourtStickers } from './ui/stickerDisplay';
 import { createEffects } from './effects';
@@ -21,9 +22,10 @@ loadLooks(platform);
 const audio = createAudio();
 const game = new Match(platform, audio);
 game.applySystemMotion(platform.reducedMotion);
-const overlay = platform.makeCanvas(900, 1600);
-const g = overlay.getContext('2d')!;
 let view = designFrame;
+const layered = platform.name === 'web' && !!platform.canvas.parentElement;
+const overlay = layered ? document.createElement('canvas') : platform.makeCanvas(900, 1600);
+let display: HTMLElement = platform.canvas;
 function resetOverlay() {
   g.resetTransform();
   g.clearRect(0, 0, overlay.width, overlay.height);
@@ -32,12 +34,24 @@ function resetOverlay() {
 }
 function createDisplay() {
   try {
-    return createRenderer(platform.canvas, overlay, platform.makeCanvas);
+    const result = createRenderer(platform.canvas, overlay, platform.makeCanvas, layered);
+    if (layered) {
+      // Keep hit testing and safe-area measurement on the original canvas.
+      // The shared parent lets page transitions fade both layers together.
+      display = document.createElement('div');
+      display.style.cssText = 'position:relative;isolation:isolate';
+      overlay.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none';
+      overlay.setAttribute('role', 'presentation');
+      platform.canvas.parentNode!.insertBefore(display, platform.canvas);
+      display.append(platform.canvas, overlay);
+    }
+    return result;
   } catch (error) {
     const ctx = platform.canvas.getContext('2d');
 
     if (!ctx) throw error;
     return {
+      software: false,
       present: undefined,
       islands: undefined,
       prepare: () => true,
@@ -58,6 +72,7 @@ function createDisplay() {
   }
 }
 const renderer = createDisplay();
+const g = drawingContext(overlay, renderer.software);
 const prediction = createPrediction();
 const rooms = createRooms(game, (g, f) => prediction.receive(g, f, platform.now()));
 const profiles = profileClient(game, platform, () => renderer.resetPlayers());
@@ -84,6 +99,7 @@ async function ranked(board: boolean) {
 }
 
 let ui: ReturnType<typeof createUI>;
+let transition: ReturnType<typeof browserTransition>;
 let images: Awaited<ReturnType<typeof loadImages>>;
 let drawEffects: ReturnType<typeof createEffects>;
 let active = true,
@@ -94,10 +110,13 @@ let active = true,
   animateUntil = 0;
 const wake = () => {
   dirty = true;
-  animateUntil = platform.now() + 360;
+  // Include the last staggered cards and the picker handoff before idling.
+  animateUntil = platform.now() + 650;
 };
+let pausedQuality = '';
 setupRewards(platform,wake);
 platform.onResize((w, h, top, bottom, left, right) => {
+  pausedQuality = '';
   view = screenFrame(w, h, top, bottom, left, right);
   // Cap texture dimensions on tablets and desktop without changing hit coordinates.
   const density = Math.min(1, 2560 / view.width, 2560 / view.height);
@@ -262,10 +281,28 @@ if (platform.name === 'web') {
     { passive: false },
   );
 }
+// Read the same intent for simulation, prediction and network packets. A centred
+// thumb owns both axes, including zero, until that particular finger lifts.
+let moveX = 0, moveZ = 0;
+function readDrive() {
+  const dx = game.joy?.[2] ?? ((game.keys.ArrowRight || 0) - (game.keys.ArrowLeft || 0));
+  const dz = game.joy?.[3] ?? ((game.keys.ArrowDown || 0) - (game.keys.ArrowUp || 0));
+  const n = Math.max(1, Math.hypot(dx, dz));
+  moveX = dx / n;
+  moveZ = dz / n;
+}
+function syncDrive(released = false) {
+  if (!game.net || game.mode !== 'play') return;
+  readDrive();
+  rooms.move(moveX, moveZ, released && moveX === 0 && moveZ === 0);
+}
 platform.onPointer((type, x, y, id) => {
   if (!active) return;
+  if ((type === 'down' || type === 'up') && !failed) {
+    syncMusic();
+    audio.unlock();
+  }
   if (type === 'down') {
-    if (!failed) audio.unlock(game.mode === 'home' || game.mode === 'lan');
     if (reveal >= 0 && platform.now() - reveal < splashHold) {
       reveal = -1;
       wake();
@@ -281,10 +318,14 @@ platform.onPointer((type, x, y, id) => {
   if (game.joy?.[4] === id) {
     if (type === 'move') game.steer(x, y);
     if (type === 'up' || type === 'cancel') game.joy = null;
+    syncDrive(!game.joy);
     return;
   }
   if (!ui || ui.pointer(type, x, y, id)) return;
-  if (type === 'down' && game.mode === 'play' && !game.joy) game.joy = [x, y, 0, 0, id];
+  if (type === 'down' && game.mode === 'play' && !game.joy) {
+    game.joy = [x, y, 0, 0, id];
+    syncDrive();
+  }
 });
 platform.onKey((type, key) => {
   if (!active) return;
@@ -295,10 +336,14 @@ platform.onKey((type, key) => {
       load();
       return;
     }
-    audio.unlock(game.mode === 'home' || game.mode === 'lan');
+    syncMusic();
+    audio.unlock();
     if (ui?.key(key)) return;
   }
-  if (key.startsWith('Arrow')) game.keys[key] = Number(type === 'down');
+  if (key.startsWith('Arrow')) {
+    game.keys[key] = Number(type === 'down');
+    if (!game.joy) syncDrive(type === 'up');
+  }
 });
 // Android asks the game to handle each back press first. Only the lobby
 // delegates exit to the native double-back prompt. No native APIs exposed to JS.
@@ -314,6 +359,8 @@ if (typeof window !== 'undefined' && window.location?.protocol === 'file:') {
   });
 }
 platform.onActive((on) => {
+  pausedQuality = '';
+  if (!on) transition?.clear();
   active = on;
   prediction.reset();
   last = 0;
@@ -394,6 +441,7 @@ function loadingScreen() {
   renderer.compose();
 }
 let generation = 0;
+let loadingDirty = false;
 async function load() {
   const token = ++generation;
   failed = false;
@@ -407,7 +455,7 @@ async function load() {
         if (logo) startupLogo = logo;
         if (!failed && !ui) {
           loading = n / (total + 1);
-          loadingScreen();
+          loadingDirty = true;
         }
       },
       view.width / view.height >= 0.81,
@@ -415,6 +463,7 @@ async function load() {
     await loadCast(images.kits);
     prepareBackdrop(images, platform.makeCanvas);
     drawEffects = createEffects(game, g, images, renderer.project);
+    transition = platform.name === 'web' ? browserTransition(display, images) : undefined;
     ui = createUI(
       images,
       act,
@@ -428,10 +477,21 @@ async function load() {
           }
         : undefined,
       renderer.islands,
+      transition?.play,
     );
     loading = 1;
     reveal = startup && game.motionOK ? platform.now() : -1;
     rooms.openInvite();
+    // Fetch completion does not imply decoded pixels. Give the browser a
+    // head start on the large stall image, without delaying lobby input.
+    if (layered && typeof requestIdleCallback === 'function') {
+      requestIdleCallback(() => {
+        if (active && game.mode === 'home' && ui.page === 'base') {
+          const stand = images.shopStand as HTMLImageElement;
+          void stand?.decode?.().catch(() => {});
+        }
+      });
+    }
     wake();
   } catch (e) {
     console.error(e);
@@ -442,10 +502,47 @@ async function load() {
 
 let previousMode = '',
   lastDraw = -100;
+let musicTrack: MusicTrack | null | undefined = undefined,
+  musicMuffled = false,
+  matchClimax = false;
+function syncMusic() {
+  let track: MusicTrack | null = null;
+  let muffled = false;
+  if (game.mode === 'home' || game.mode === 'lan') {
+    matchClimax = false;
+    track = 'lobby';
+  } else if (game.mode === 'play' || game.mode === 'pause') {
+    if (game.finalPoint) {
+      // Fade the rally track out ahead of the win/loss fanfare and announcer callout.
+      matchClimax = false;
+      track = null;
+    } else {
+      const bossStage = game.activity === 'island' && game.activitySlot % 10 === 9;
+      if (game.round === 0 && game.score[0] === 0 && game.score[1] === 0 && !bossStage) matchClimax = false;
+      const intense =
+        game.training < 0 &&
+        game.lesson < 0 &&
+        !game.drilling &&
+        (bossStage || game.matchPoint() || game.eventId === 4 || game.ignition() >= 2);
+      if (intense) matchClimax = true;
+      track = matchClimax ? 'climax' : 'battle';
+      muffled = game.mode === 'pause';
+    }
+  } else {
+    matchClimax = false;
+  }
+  if (track !== musicTrack || muffled !== musicMuffled) {
+    musicTrack = track;
+    musicMuffled = muffled;
+    audio.setMusic(track, muffled);
+  }
+}
 let warming = false,
   warmed = false;
 function selectingMatch() {
-  return active && game.mode === 'home' &&
+  if (!active) return false;
+  if (game.mode === 'lan') return game.lan.status === 'menu' || game.lan.status === 'waiting';
+  return game.mode === 'home' &&
     (ui?.page === 'stages' || ui?.page === 'practice' || ui?.page === 'rules');
 }
 function prepareCourt() {
@@ -461,9 +558,17 @@ function prepareCourt() {
 }
 function frame(now: number) {
   platform.raf(frame);
-  if (!active || !ui) return;
+  if (!active) return;
+  if (!ui) {
+    if (loadingDirty && !failed) {
+      loadingDirty = false;
+      loadingScreen();
+    }
+    return;
+  }
   const elapsed = last ? Math.max(0, now - last) : 16;
   last = now;
+  if (game.mode === 'home' && previousMode === 'home' && !dirty && transition?.yieldFrame(elapsed)) return;
   if (
     game.mode !== 'play' &&
     !dirty &&
@@ -475,28 +580,35 @@ function frame(now: number) {
   lastDraw = now;
   dirty = false;
   if (previousMode !== game.mode) {
+    pausedQuality = '';
     if (game.mode !== 'play') prediction.reset();
   }
-  if (previousMode !== game.mode) audio.setLobby(game.mode === 'home' || game.mode === 'lan');
+  syncMusic();
   previousMode = game.mode;
   resetOverlay();
   try {
     if (game.mode === 'play') {
       warmed = true;
-      const dx = game.joy?.[2] ?? (game.keys.ArrowRight || 0) - (game.keys.ArrowLeft || 0);
-      const dz = game.joy?.[3] ?? (game.keys.ArrowDown || 0) - (game.keys.ArrowUp || 0);
-      const n = Math.max(1, Math.hypot(dx, dz));
-      if (game.net) rooms.move(dx / n, dz / n);
-      game.frame(elapsed / 1000, dx / n, dz / n);
+      readDrive();
+      if (game.net) rooms.move(moveX, moveZ);
+      game.frame(elapsed / 1000, moveX, moveZ);
       if (game.mode === 'play') {
-        const displayed = prediction.sample(game, dx / n, dz / n, platform.now());
-        renderer.render(displayed, dx / n, dz / n, elapsed);
+        const displayed = prediction.sample(game, moveX, moveZ, platform.now());
+        renderer.render(displayed, moveX, moveZ, elapsed);
         g.save();
-        drawEffects(dx / n, dz / n, view);
+        drawEffects(moveX, moveZ, view);
         g.restore();
       }
     }
-    if (game.mode === 'pause') renderer.render(game, 0, 0, 0);
+    if (game.mode === 'pause') {
+      // The browser retains the last displayed WebGL scene independently
+      // of the pause menu. Redraw only if the view or quality changed.
+      const quality = game.qualityMode + game.follow + game.motionOK;
+      if (!layered || pausedQuality !== quality) {
+        renderer.render(game, 0, 0, 0);
+        pausedQuality = quality;
+      }
+    }
     if (reveal >= 0 && startup && game.mode === 'home' && ui.page === 'base') {
       const elapsed = Math.max(0, now - reveal);
       const fade = Math.min(1, Math.max(0, (elapsed - splashHold) / splashFade));
@@ -536,10 +648,12 @@ if (import.meta.env.DEV) {
   // Local preview and automated browser checks only. This branch is stripped in both release bundles.
   Object.assign(globalThis, { tennis: game });
   import.meta.hot?.dispose(() => {
+    transition?.clear();
     active = false;
     rooms.leave();
     audio.dispose();
     platform.dispose();
     renderer.dispose();
+    if (display !== platform.canvas) display.replaceWith(platform.canvas);
   });
 }

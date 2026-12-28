@@ -107,6 +107,8 @@ export function createPlatform() {
 
   let left = 0,
     top = 0,
+    marginX = 0,
+    marginY = 0,
     scale = 1,
     ratio = 1;
   function interrupt() {
@@ -125,6 +127,9 @@ export function createPlatform() {
     const safeBottom = Math.round(v.bottom * ratio);
     const innerHeight = Math.max(1, height - safeTop - safeBottom);
     scale = Math.min(width / 900, innerHeight / 1600);
+    // A tall phone still has usable thumb space below the centered HUD.
+    marginX = Math.max(0, (width / scale - 900) / 2);
+    marginY = Math.max(0, (innerHeight / scale - 1600) / 2);
     left = v.left * ratio + (width - 900 * scale) / 2;
     top = v.y * ratio + safeTop + (innerHeight - 1600 * scale) / 2;
     resize(width, height, safeTop, safeBottom);
@@ -136,7 +141,7 @@ export function createPlatform() {
     const y = Number.isFinite(clientY) ? (clientY * ratio - top) / scale : prev?.y;
     if (x === undefined || y === undefined) return;
     if (type === 'down') {
-      if (prev || x < 0 || y < 0 || x >= 900 || y >= 1600) return;
+      if (prev || x < -marginX || y < -marginY || x >= 900 + marginX || y >= 1600 + marginY) return;
     } else if (!prev) return;
     if (type === 'down' || type === 'move') points.set(id, { x, y });
     else points.delete(id);

@@ -15,6 +15,7 @@ import { choices, selectedLook } from '../present/looks';
 import type { PresentPlayer } from '../present/showcase';
 import type { ScreenFrame } from './backdrop';
 import { inside, Paint } from './paint';
+import { courtSweep, sweepDirection, sweepDuration, sweepStep, tapPulse } from './navigationMotion';
 import {M1Shop} from './m1Shop';
 import { drawLobby,goalGym } from './lobby';
 import {
@@ -39,6 +40,7 @@ function hitButton(b: Button, x: number, y: number) {
   return inside(b, x, y) && (!b.contains || b.contains(x, y));
 }
 type Capture = {
+  at: number;
   x: number;
   y: number;
   id: number;
@@ -54,6 +56,7 @@ export function createUI(
   act: Command,
   present?: PresentPlayer,
   renderIslands?: (state: IslandView) => void,
+  transition?: (direction: number, motion: boolean, gap: number) => boolean,
 ) {
   let screen: ScreenState;
 
@@ -61,6 +64,8 @@ export function createUI(
     lanStatus = '',
     page: Page = 'base',
     entered = -1,
+    sweep = 0,
+    sweepAge = 0,
     exit = false,
     practiceHistory: Page[] | null = null,
     eventHistory: Page[] | null = null;
@@ -171,6 +176,7 @@ export function createUI(
     if(to==='profile')userProfile.begin(screen);
     if (to === 'recordsDetail') recordsDetail.begin(screen);
     if (to === 'pick') details = false;
+    sweep = mode === 'home' ? sweepDirection(page, to, !push) : 0;
     page = to;
     buttons = [];
     press = null;
@@ -251,11 +257,13 @@ export function createUI(
   function draw(g: CanvasRenderingContext2D, s: ScreenState, now: number, view?: ScreenFrame) {
     screen = s;
     if(s.islandDirty&&now>=nextSave){nextSave=now+3000;s.saveIsland()}
+    const gap = now - clock;
     clock = now;
     edgeInset = view?.edge ?? 0;
 
     if (mode !== s.mode || (s.mode === 'lan' && s.lan?.status !== lanStatus)) {
       const fromLobby = mode === 'home';
+      const fromRooms = mode === 'lan';
       mode = s.mode;showResult=false;skip=false;
       lanStatus = s.lan?.status || '';
       press = null;
@@ -294,8 +302,11 @@ export function createUI(
         practiceHistory = null;
       } else if (mode !== 'pause' || page !== 'mentor')
         open(mode === 'pause' && !exit ? 'settings' : 'base', false);
+      if (fromLobby && mode === 'lan' && lanStatus === 'menu') sweep = 1;
+      if (fromRooms && mode === 'home') sweep = -1;
     }
-    if (entered < 0) entered = now;
+    const entering = entered < 0;
+    if (entering) entered = now;
     if (lastHero !== s.hero) {
       const delta = (s.hero - lastHero + 6) % 6;
       direction = delta <= 3 ? 1 : -1;
@@ -319,20 +330,6 @@ export function createUI(
       Math.max(0, now - entered),
       view,
     );
-    const changing =
-      s.motionOK && p.elapsed < 205 && (mode === 'home' || mode === 'lan' || mode === 'pause') && !exit;
-    if (
-      changing &&
-      !['islands', 'stages', 'boxes'].includes(page) &&
-      page !== 'stickers' &&
-      !(mode === 'home' && (page === 'base' || page === 'pick'))
-    ) {
-      const f = 1 - p.elapsed / 205;
-      g.translate(450, 800);
-      const scale = 1 + 0.049 * f * f;
-      g.scale(scale, scale);
-      g.translate(-450, -800);
-    }
     if (mode === 'home' && (page === 'base' || page === 'pick')) {
       const target = page === 'pick' ? 1 : 0;
       if (!p.motion || !present || !pickerAt) {
@@ -345,7 +342,7 @@ export function createUI(
       }
       drawLobby(p, s, act, open, slide, present, picker, back, details, () => {
         details = !details;
-      },showCollection);
+      },showCollection,page === 'pick');
     } else if(page==='shop'){
       shop.draw(p,s,back,()=>open('stickers'),()=>open('islands'));
     } else if (page === 'boxes') {
@@ -475,29 +472,19 @@ export function createUI(
         );
     }
     g.restore();
-    if (s.motionOK && tapSpark) {
-      const u = Math.min(1, Math.max(0, (now - tapSpark.at) / 232));
-      if (u === 1) tapSpark = null;
-      else {
-        g.save();
-        g.translate(tapSpark.x, tapSpark.y);
-        g.globalAlpha = (1 - u) ** 2;
-        p.circle(0, 0, 18 + u * 70, '#ffffff19', '#ffffc9', 5);
-        for (let n = 0; n < 6; n++) {
-          g.rotate(Math.PI / 3);
-          p.shape(
-            [
-              [37 + u * 65, -4],
-              [60 + u * 70, 0],
-              [37 + u * 65, 4],
-            ],
-            '#ffef74',
-          );
-        }
-        g.restore();
-      }
+    if (entering) {
+      sweepAge = 0;
+      if (transition?.(sweep, s.motionOK, gap)) sweep = 0;
+    } else if (sweep) sweepAge = sweepStep(sweepAge, gap);
+    if (!s.motionOK || sweepAge >= sweepDuration(sweep)) sweep = 0;
+    if (sweep) courtSweep(p, sweep, sweepAge);
+    if (press?.button && press.inside && !press.dragged)
+      tapPulse(p, press.x, press.y, now - press.at, true);
+    if (tapSpark) {
+      if (!s.motionOK || now - tapSpark.at >= 240) tapSpark = null;
+      else tapPulse(p, tapSpark.x, tapSpark.y, now - tapSpark.at, false);
     }
-    buttons = mode === 'home' && pickerAt && (page === 'base' || page === 'pick') ? [] : p.targets;
+    buttons = p.targets;
   }
 
   function pointer(type: 'down' | 'move' | 'up' | 'cancel', x: number, y: number, id: number) {
@@ -516,6 +503,7 @@ export function createUI(
       }
       if (!button && !modal) return false;
       press = {
+        at: clock,
         x,
         y,
         id,

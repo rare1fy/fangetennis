@@ -1,6 +1,6 @@
 import { cloudScreen, cloudDigit } from './cloud';
 import { clubhouse, collection, drillHUD, drills, journey } from './circuit';
-import { rules, coachBar, shotPad } from './rules';
+import { rules, coachBar, shotFeedback } from './rules';
 import { tempo } from '../core/tempo';
 import { choices, selectedLook } from '../present/looks';
 import type { PresentPlayer } from '../present/showcase';
@@ -244,8 +244,10 @@ export function createUI(images: Images, act: Command, present?: PresentPlayer) 
             else {
               if (s.drilling) drillHUD(p, s, act, leave);
               else if (s.lesson >= 0) coachBar(p, s, act, leave);
-              else matchBar(p, s, act, showMentor, leave);
-              if (mode === 'play') shotPad(p, s);
+              else {
+                matchBar(p, s, act, showMentor, leave);
+                if (mode === 'play') shotFeedback(p, s);
+              }
             }
           } else drawLobby(p, s, act, open, slide, present);
       }

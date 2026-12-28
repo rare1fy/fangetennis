@@ -1466,19 +1466,51 @@ export class Match {
         100,
     );
   }
+  // Remember the rim only until the thumb starts pulling straight back.
+  private rim: { stick: number[]; x: number; y: number; dx: number; dy: number } | null = null;
   steer(a: number, b: number) {
     const joy = this.joy;
     if (!joy) return;
-    const x = a - joy[0],
-      y = b - joy[1],
-      len = Math.hypot(x, y);
-    const reach = Math.min(1, this.stickRadius / Math.max(1, len));
-    if (len > this.stickRadius) {
-      joy[0] = a - x * reach;
-      joy[1] = b - y * reach;
+    const radius = this.stickRadius,
+      dead = 14;
+    const rim = this.rim;
+    if (rim?.stick === joy) {
+      const back = (rim.x - a) * rim.dx + (rim.y - b) * rim.dy;
+      const across = (rim.x - a) * rim.dy - (rim.y - b) * rim.dx;
+      // Shorten the return throw by at most 10 design pixels. The old centre
+      // stays inside the dead zone, so returning to it never triggers a reversal.
+      if (Math.abs(across) > 18) this.rim = null;
+      else if (back > 0) {
+        const pull = Math.min(10, back * 0.5);
+        joy[0] = rim.x - rim.dx * (radius - pull);
+        joy[1] = rim.y - rim.dy * (radius - pull);
+        if (pull === 10) this.rim = null;
+      }
     }
-    const speed = clamp((len - 9) / (this.stickRadius - 9), 0, 1);
-    const gain = (speed * (0.84 + 0.16 * speed)) / Math.max(1, len);
+    let x = a - joy[0],
+      y = b - joy[1];
+    const len = Math.hypot(x, y);
+    if (len <= dead) {
+      joy[2] = joy[3] = 0;
+      return;
+    }
+    if (len >= radius) {
+      const dx = x / len,
+        dy = y / len;
+      joy[0] = a - dx * radius;
+      joy[1] = b - dy * radius;
+      this.rim = { stick: joy, x: a, y: b, dx, dy };
+    }
+    // Keep small horizontal corrections on the baseline. Blend back into
+    // full analogue steering outside a narrow cone, retaining diagonal speed.
+    const offAxis = Math.min(Math.abs(x), Math.abs(y)) / len;
+    const t = clamp((offAxis - 0.1) / 0.16, 0, 1);
+    const blend = t * t * (3 - 2 * t);
+    if (Math.abs(x) > Math.abs(y)) y = blend ? y * blend : 0;
+    else x = blend ? x * blend : 0;
+    const s = clamp((len - dead) / (radius - dead), 0, 1);
+    const speed = s * (0.25 + 0.75 * s * (3 - 2 * s));
+    const gain = speed / Math.hypot(x, y);
     joy[2] = x * gain;
     joy[3] = y * gain;
   }
@@ -1641,7 +1673,9 @@ export class Match {
         }
       }
     }
-    let k = 1 - Math.exp(-dt * 6);
+    // Settle the follow camera as the feet stop. A long camera tail otherwise
+    // looks like a slide even when the court position has stopped changing.
+    const k = 1 - Math.exp(-dt * (dx || dz ? 11 : 18));
     this.cx +=
       ((this.follow
         ? this.x * 0.56 +
@@ -1650,7 +1684,7 @@ export class Match {
             : this.ball.split
               ? (this.ball.x + this.ball.ghost) / 2
               : this.ball.x) *
-            0.09
+            0.045
         : 0) -
         this.cx) *
       k;

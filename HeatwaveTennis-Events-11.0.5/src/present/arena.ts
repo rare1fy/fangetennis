@@ -210,6 +210,9 @@ export function createArena(scene: T.Scene) {
   );
   sea.rotation.x = -Math.PI / 2;
   sea.position.y = -2.32;
+  // Opaque court and stands fill depth first, so hidden water fragments
+  // can be rejected before the wave and reflection calculations.
+  sea.renderOrder = 1;
   scene.add(sea);
   let seed = 137;
   function rng() {

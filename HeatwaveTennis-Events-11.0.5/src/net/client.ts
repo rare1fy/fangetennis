@@ -22,7 +22,8 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
   }
   let seen = 0,
     last = 0,
-    previous = '',
+    lastEdge = 0,
+    previous: number[] | undefined,
     current = [0, 0],
     sequence = 0;
   let online = false,
@@ -70,9 +71,18 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
     if (!online) return;
     const now = Date.now();
     current = visible && game.mode === 'play' ? [+x.toFixed(2), +z.toFixed(2)] : [0, 0];
-    const next = current.join(',');
-    if (!force && (previous === next || now - last < 22)) return;
-    previous = next;
+    if (!force && previous) {
+      const [px, pz] = previous;
+      const [nx, nz] = current;
+      if (px === nx && pz === nz) return;
+      if (now - last < 22) {
+        // Starts, brakes and turns should not wait for the analogue sample
+        // interval. Limit extra packets so a noisy stick can't flood a room.
+        if (px * nx + pz * nz > 0 || now - lastEdge < 32) return;
+        lastEdge = now;
+      }
+    }
+    previous = current;
     last = now;
     // Piggyback a round trip on an existing input. Older room servers simply ignore the flag.
     const seq = ++sequence;
@@ -101,8 +111,8 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
     game.lan = { status: 'connecting', ranked: !!secret };
     seen = Date.now();
     sequence = 0;
-    last = 0;
-    previous = '';
+    last = lastEdge = 0;
+    previous = undefined;
     current = [0, 0];
     let credentials: { code: string; token: string } | undefined,
       tries = 0;
@@ -110,6 +120,7 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
     const connect = () => {
       seen = Date.now();
       const nonce = ++generation;
+      previous = undefined;
       const close = () => {
         if (nonce !== generation) return;
         online = false;
@@ -244,6 +255,7 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
       clearAim();
     }
     current = [0, 0];
+    previous = undefined;
     send({ op: 'active', visible: on });
   }
   function again() {

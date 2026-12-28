@@ -114,12 +114,12 @@ it('caps the displayed perfect zone by the worn racket reach on a late ultimate'
   expect(game.contactZone().ready).toBe(false);
 });
 
-it('uses the classic 9px dead zone and 94px sliding stick', () => {
+it('keeps a stable 14px centre and the full 94px sliding stick', () => {
   const game = incoming(0, 0);
   game.joy = [100, 300, 0, 0, 5];
   game.steer(103, 301);
   expect(game.joy[2]).toBe(0);
-  game.steer(109, 300);
+  game.steer(114, 300);
   expect(game.joy[2]).toBe(0);
   game.steer(151.5, 300);
   expect(game.joy[2]).toBeCloseTo(0.46);

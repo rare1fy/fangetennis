@@ -37,7 +37,7 @@ export function loadPack(name: string) {
 
 export async function fetchAsset(url: string) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const timeout = setTimeout(() => controller.abort(), 90000);
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) throw Error('资源下载失败 ' + response.status);

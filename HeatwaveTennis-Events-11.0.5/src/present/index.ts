@@ -6,18 +6,44 @@ import { courtBudget, createSurface, resolution } from './surface';
 import { frameImpact } from './motion';
 import type { CourtFrame } from './state';
 
+// Only opt in for known software rasterizers. GPU models never leave the
+// client. Privacy-restricted contexts keep the standard hardware path.
+function softwareRasterizer(gl: WebGLRenderingContext) {
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  return !!ext && /SwiftShader|llvmpipe|softpipe|Microsoft Basic Render Driver/i.test(
+    gl.getParameter(ext.UNMASKED_RENDERER_WEBGL),
+  );
+}
+
 export function createRenderer(
   canvas: HTMLCanvasElement,
   overlay: HTMLCanvasElement,
   makeCanvas: (width: number, height: number) => HTMLCanvasElement,
+  layered = false,
 ) {
   const surface = createSurface(canvas, overlay);
-  const { begin, compose, resize, renderer } = surface;
+  const { begin, renderer } = surface;
+  const software = layered && softwareRasterizer(renderer.getContext());
+  // Web uses the existing 2D canvas as a transparent sibling of the scene.
+  // Mini games and the editor keep their original single-surface path.
+  const compose = layered ? surface.finish : surface.compose;
+  let cached: { x: number; y: number; height: number } | undefined;
+  function resize(...args: Parameters<typeof surface.resize>) {
+    cached = undefined;
+    surface.resize(...args);
+  }
   let display: ReturnType<typeof createShowcase> | undefined;
   let idle: ReturnType<typeof createLobbyRig> | undefined;
   const present: PresentPlayer = (...args) => {
-    begin(resolution.showcase);
-    compose(true, true);
+    const lobby = args[1] === 'Portrait' && args[7] === undefined;
+    begin(software ? resolution.compact : lobby && layered ? resolution.auto : resolution.showcase);
+    // Only the island and foot shadow precede the lobby portrait. Their
+    // pixels are stable until the anchor or scale moves. Results have
+    // animated scenery, so they must always update the background texture.
+    const [, , , x, y, , height] = args;
+    const reuse = lobby && cached && cached.x === x && cached.y === y && cached.height === height;
+    surface.compose(!reuse, true);
+    if (!reuse) cached = layered && lobby ? { x, y, height } : undefined;
     if (args[1] === 'Portrait' && args[5]) {
       idle ??= createLobbyRig(renderer);
       idle.draw(args[0], args[2], args[3], args[4], args[5], args[6], args[7]);
@@ -28,7 +54,7 @@ export function createRenderer(
   };
   let archipelago: ReturnType<typeof createIslandScene> | undefined;
   function islands(state: IslandView) {
-    begin(resolution.auto);
+    begin(software ? resolution.software : resolution.auto);
     archipelago ??= createIslandScene(renderer);
     archipelago.draw(state);
   }
@@ -46,7 +72,9 @@ export function createRenderer(
   function render(frame: CourtFrame, _dx: number, _dz: number, ms: number) {
     court ??= createCourt(renderer, surface.drawCourt, frame, makeCanvas);
     court.render(frame, ms, (compact) => {
-      const v = begin(courtBudget(frame.qualityMode, compact));
+      const v = begin(software && frame.qualityMode !== '高清'
+        ? resolution.software
+        : courtBudget(frame.qualityMode, compact));
       const { x, y, zoom } = frameImpact(frame.ball, frame.hitstop, frame.phase, frame.motionOK);
       if (zoom !== 1)
         renderer.setViewport(
@@ -78,6 +106,6 @@ export function createRenderer(
     court?.dispose();
     surface.dispose();
   }
-  return { present, islands, render, celebrate, project, compose, resize, prepare, resetPlayers, dispose };
+  return { software, present, islands, render, celebrate, project, compose, resize, prepare, resetPlayers, dispose };
 }
 

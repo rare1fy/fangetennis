@@ -220,8 +220,10 @@ export function createRallyPose(deferWorld = false) {
     seat.lastLean = cycle.lean;
     seat.fast = Math.max(cycle.running ? cycle.gaitFast : 0, seat.fast * Math.exp(-dt * 7));
     const brakeAge = time - seat.brakeAt;
-    const brakeSpan = cycle.running ? 0.145 : 0.375;
-    if (cycle.running && brakeAge >= brakeSpan) seat.braking = 0;
+    // A reversal already has a moving root. Switch back to distance-driven
+    // footfalls immediately, reserving the stationary brace for a real stop.
+    const brakeSpan = 0.18;
+    if (cycle.running) seat.braking = 0;
     if (divingNow || plan?.dive) {
       seat.divePower = Math.max(
         seat.divePower,
@@ -321,9 +323,9 @@ export function createRallyPose(deferWorld = false) {
       t = 0.43 + time - state.stagger[side];
     } else if (live && !plan && seat.braking > 0.22 && brakeAge < brakeSpan) {
       k = seat.brakeSide > 0 ? 20 : 21;
-      t = Math.min(0.59, brakeAge * (cycle.running ? 2.55 : 1.55));
+      t = Math.min(0.59, brakeAge * 2.5);
       speedLayer = seat.braking;
-    } else if (action === 'Brake' && Math.abs(cycle.lean) > 0.1) {
+    } else if (action === 'Brake' && !cycle.running && Math.abs(cycle.lean) > 0.1) {
       k = cycle.lean * sign > 0 ? 20 : 21;
       t = 0.22 * (1 - cycle.brake);
     } else if (cycle.running) {
@@ -374,9 +376,10 @@ export function createRallyPose(deferWorld = false) {
       seat.change = time;
       seat.clip = k;
     }
-    if (seat.start && time - seat.change < 0.095) {
+    const blendSpan = runningPose || k === 20 || k === 21 ? 0.062 : 0.095;
+    if (seat.start && time - seat.change < blendSpan) {
       const a = Math.max(
-        T.MathUtils.smoothstep(time - seat.change, 0, 0.095),
+        T.MathUtils.smoothstep(time - seat.change, 0, blendSpan),
         strike ? 1 - T.MathUtils.smoothstep(Math.abs(relative), 0.001, 0.08) : 0,
       );
       if (p.spine || seat.start.spine) {
@@ -517,6 +520,9 @@ export function createRallyPose(deferWorld = false) {
       shot,
       swingTime,
       ground,
+      push: current && live && !airborne && !divingNow && !recovery &&
+        time > growth.slide10 && pushed > 0.4 && !strike && cycle.push.strength
+        ? cycle.push : undefined,
       leap: runningPose ? 0 : leap,
       landing,
       diveDir: divingNow && diveAge <= 0.23 ? direction * sign : 0,

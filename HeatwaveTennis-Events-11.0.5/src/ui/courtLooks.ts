@@ -198,11 +198,11 @@ export class CourtLooks {
       pages = Math.ceil(this.list.length / pageSize);
     const visible = venue ? venues : this.list.slice(page * pageSize, (page + 1) * pageSize);
     court(p, lights);
-    p.shiftY(-p.edge, () => {
+    p.shiftY(-p.edge - 32 * p.entry(), () => {
       p.backButton(back);
       p.actionText('我的球场', 450, 86, ui.title, 535);
     });
-    p.shiftY(-p.edge * 0.58, () =>
+    p.shiftY(-p.edge * 0.58 + 55 * p.entry(15, 320), () =>
       preview(p, s, chosen('trail'), chosen('ball'), chosen('racket'), this.since),
     );
     const from = venue
@@ -230,7 +230,7 @@ export class CourtLooks {
       p.ink(this.restored ? '已恢复默认' : name, 450, 622, 44, using ? yellow : white, 566);
       p.ink(this.restored ? '点击下方外观预览' : hint, 450, 670, 29, own ? aqua : yellow, 614);
     });
-    p.shiftY(p.edge * 0.49, () => {
+    p.shiftY(p.edge * 0.49 + 34 * p.entry(55), () => {
       p.box(36, 737, 828, 654, '#154385', '#091c46', 35);
       slots.forEach((key, i) =>
         p.button(
@@ -307,7 +307,7 @@ export class CourtLooks {
         );
       });
     });
-    p.shiftY(p.edge, () => {
+    p.shiftY(p.edge + 42 * p.entry(85), () => {
       p.button(36, ui.footerY, 352, ui.buttonH, '碎片兑换', exchange, 'blue', 45);
       const reset = using && !venue;
       const apply = () => {

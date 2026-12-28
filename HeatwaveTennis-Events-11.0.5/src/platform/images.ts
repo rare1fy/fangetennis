@@ -136,24 +136,35 @@ export async function loadImages(
   progress?: (loaded: number, total: number, splash?: CanvasImageSource, logo?: CanvasImageSource) => void,
   wide = false,
 ): Promise<Record<Atlas, CanvasImageSource>> {
-  const names = (Object.keys(webArt) as Atlas[]).filter((name) => name !== 'prize' && name !== 'defeat');
+  const deferred: Atlas[] = ['prize', 'defeat'];
+  // Only the online build has separate atlas URLs. Keep the first island,
+  // all six players' result animations and every menu ready on first use.
+  if (!mini && webArt.islandUI.startsWith('./assets/')) {
+    deferred.push(
+      'm1Cup1', 'm1Cup2', 'm1Cup3', 'm1Cup4', 'm1Cup5',
+      'm1Horizon1', 'm1Horizon2', 'm1Horizon3', 'm1Horizon4', 'm1Horizon5',
+      'm1Grand',
+    );
+  }
+  const names = (Object.keys(webArt) as Atlas[]).filter((name) => !deferred.includes(name));
   const result = {} as Record<Atlas, CanvasImageSource>;
-  // The 3D podium does not depend on its optional 2D fallback sheets.
-  for (const name of ['prize', 'defeat'] as const) {
+  for (const name of deferred) {
     let image: CanvasImageSource,
       pending = false,
-      attempts = 0,
+      retryDelay = 1500,
       retryAt = 0;
     Object.defineProperty(result, name, {
       get() {
-        if (!image && !pending && attempts < 3 && Date.now() >= retryAt) {
+        if (!image && !pending && Date.now() >= retryAt) {
           pending = true;
-          attempts++;
           readAtlas(name).then(
             (sheet) => (image = sheet),
             () => {
               pending = false;
-              retryAt = Date.now() + 1500;
+              // Retry only on a later read. A long outage must not leave
+              // the trophy missing for the rest of the session.
+              retryAt = Date.now() + retryDelay;
+              retryDelay = Math.min(60000, retryDelay * 2);
             },
           );
         }
@@ -170,11 +181,11 @@ export async function loadImages(
     }
     progress?.(++loaded, names.length, result.splash, result.islandUI);
   };
-  if (mini) {
-    // Start the splash and logo first. Limit concurrent package requests and PNG decoders.
+  if (mini || webArt.islandUI.startsWith('./assets/')) {
+    // Start each download's timeout only after a slot opens on the shared link.
     const queue: Atlas[] = ['splash', 'islandUI', ...names.filter((n) => n !== 'splash' && n !== 'islandUI')];
     await Promise.all(
-      Array.from({ length: 5 }, async () => {
+      Array.from({ length: mini ? 5 : 4 }, async () => {
         while (queue.length) await load(queue.shift()!);
       }),
     );

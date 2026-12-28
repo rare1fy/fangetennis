@@ -8,7 +8,7 @@ export const stations = [
   [4, '海雾灯塔', 1, 9, '夜瞳会放假球，先回中再选边'],
   [5, '群星之巅', 2, 11, '星璃会反射必杀，试着留招变线'],
 ] as const;
-export const starGoals = ['左右都选过', '前压 2 次', '挑高 2 次', '前压和挑高', '完美 6 次', '完美 8 次'];
+export const starGoals = ['左右线各打一次', '前压 2 次', '挑高 2 次', '前压和挑高', '完美 6 次', '完美 8 次'];
 export function starGoal(s: Pick<Match, 'activitySlot' | 'rallyGoals'>) {
   const { wings, press, lob, perfect } = s.rallyGoals;
   return [wings === 3, press >= 2, lob >= 2, press > 0 && lob > 0, perfect >= 6, perfect >= 8][
@@ -17,7 +17,7 @@ export function starGoal(s: Pick<Match, 'activitySlot' | 'rallyGoals'>) {
 }
 export const challenges = [
   ['极限折返', '十球逐渐提速，接回即得分'],
-  ['定点反击', '看箭头选左线或右线，打中指定半场'],
+  ['定点反击', '按箭头站在金环左侧或右侧，稳住回击'],
   ['完美时机', '提前站进金环，打出完美才算成功'],
 ] as const;
 export const venues = ['晴昼', '日落', '星夜'];
@@ -191,7 +191,7 @@ export function settleFeed(s: Match, returned: boolean) {
     : !returned
       ? '提前进入落点环'
       : n === 1
-        ? '接球前选指定边线'
+        ? '在箭头指向的半环站稳'
         : '再早一步，站稳等一跳';
   s.lastWin = passed ? 0 : 1;
   s.score[s.lastWin]++;

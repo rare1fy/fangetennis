@@ -2,7 +2,7 @@ import { loadCast } from './platform/loadCast';
 import { screenFrame, designFrame, prepareBackdrop } from './ui/backdrop';
 import { Paint } from './ui/paint';
 import { loadImages } from './platform/images';
-import { createShotControls } from './core/controls';
+import { createCourtControls } from './core/controls';
 import { Match } from './core/match';
 import { isShot } from './core/data';
 import { createPlatform } from './platform';
@@ -79,9 +79,7 @@ async function ranked(board: boolean) {
   }
   wake();
 }
-const strokes = createShotControls(game, (x, z) => {
-  if (game.net) rooms.aim(x, z);
-});
+const controls = createCourtControls(game, rooms.aim);
 let ui: ReturnType<typeof createUI>;
 let drawEffects: ReturnType<typeof createEffects>;
 let active = true,
@@ -161,11 +159,13 @@ function act(name: string, value?: number | string) {
       }
       break;
     case 'release':
+      controls.reset();
       game.joy = null;
       game.keys = {};
       rooms.move(0, 0, true);
       break;
     case 'pause':
+      controls.reset();
       game.pauseGame();
       break;
     case 'resume':
@@ -250,15 +250,7 @@ platform.onPointer((type, x, y, id) => {
     }
   }
   wake();
-  // A finger already steering owns its whole gesture, even if it crosses a menu button.
-  if (game.joy?.[4] === id) {
-    if (type === 'move') game.steer(x, y);
-    if (type === 'up' || type === 'cancel') game.joy = null;
-    return;
-  }
-  if (!ui || ui.pointer(type, x, y, id)) return;
-  if (ui.controls && strokes.touch(type, x, y, id, platform.now())) return;
-  if (type === 'down' && game.mode === 'play' && !game.joy) game.joy = [x, y, 0, 0, id];
+  if (ui) controls.touch(type, x, y, id, ui);
 });
 platform.onKey((type, key) => {
   if (!active) return;
@@ -271,13 +263,13 @@ platform.onKey((type, key) => {
     }
     audio.unlock(game.mode === 'home' || game.mode === 'lan');
     if (ui?.key(key)) return;
-    if (ui?.controls && strokes.key(key)) return;
+    if (ui?.controls && controls.key(key)) return;
   }
   if (key.startsWith('Arrow')) game.keys[key] = Number(type === 'down');
 });
 platform.onActive((on) => {
   active = on;
-  strokes.reset();
+  controls.reset();
   prediction.reset();
   last = 0;
   game.joy = null;
@@ -381,7 +373,7 @@ function frame(now: number) {
   lastDraw = now;
   dirty = false;
   if (previousMode !== game.mode) {
-    strokes.reset();
+    controls.reset();
     if (game.mode !== 'play') prediction.reset();
   }
   if (previousMode !== game.mode) audio.setLobby(game.mode === 'home' || game.mode === 'lan');

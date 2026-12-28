@@ -175,7 +175,10 @@ export class Match {
     this.lesson = -1;
     this.guided = true;
     this.saveRules();
+    // The last warm-up feed flows straight into the match under the same thumb.
+    const stick = this.joy;
     this.startSolo();
+    this.joy = stick;
   }
   queueAim(x: number, z: number, side = 0) {
     if (this.mode !== 'play' || this.phase === 'point' || !Number.isFinite(x + z)) return false;
@@ -302,12 +305,6 @@ export class Match {
   swings: SwingState[] = [null, null];
   keys: Record<string, number> = {};
   readonly stickRadius = 58;
-  private stickPeak: {
-    joy: number[];
-    x: number;
-    y: number;
-    radius: number;
-  } | null = null;
   net: boolean = false;
   motionOK = true;
   private motionOverride?: boolean;
@@ -367,7 +364,6 @@ export class Match {
     this.home();
   }
   fire(who: number, quality: number, offset: number, serve = false) {
-    const chosen = this.aim[who].some((v) => v !== 0);
     fire(this, who, quality, offset, serve);
     if (!who && !serve) {
       if (quality === 2) this.rallyGoals.perfect++;
@@ -382,10 +378,7 @@ export class Match {
       if (tint) this.ball.tint = tint;
     }
     if (this.drilling && serve) feedDrill(this);
-    if (this.lesson >= 0) {
-      if (serve) feedLesson(this);
-      else if (who === 0) this.ball.chosen = chosen;
-    }
+    if (this.lesson >= 0 && serve) feedLesson(this);
   }
   advance(dt: number, dx: number, dz: number) {
     if (this.drilling) {
@@ -1224,30 +1217,16 @@ export class Match {
   steer(a: number, b: number) {
     const joy = this.joy;
     if (!joy) return;
-    let x = a - joy[0],
+    const x = a - joy[0],
       y = b - joy[1];
-    // Measure from the last deliberate push, so several small move events work like one drag.
-    const peak = this.stickPeak;
-    if (peak?.joy === joy) {
-      const back = peak.radius - (peak.x * x + peak.y * y) / peak.radius;
-      const across = Math.abs(peak.x * y - peak.y * x) / peak.radius;
-      if (back >= 12 && across < back * 0.6) {
-        joy[0] += peak.x;
-        joy[1] += peak.y;
-        x -= peak.x;
-        y -= peak.y;
-        this.stickPeak = null;
-      } else if (across >= 12) this.stickPeak = null;
-    }
     const len = Math.hypot(x, y);
     const radius = Math.min(len, this.stickRadius);
-    const scale = radius / Math.max(1, len);
+    // Follow an extended thumb only beyond the rim. Pulling back inside
+    // the rim must slow to a stop at the displayed center before reversing.
     if (len > radius) {
-      joy[0] = a - x * scale;
-      joy[1] = b - y * scale;
+      joy[0] = a - x * (radius / len);
+      joy[1] = b - y * (radius / len);
     }
-    if (radius >= this.stickRadius * 0.65 && (this.stickPeak?.joy !== joy || radius >= peak.radius))
-      this.stickPeak = { joy, x: x * scale, y: y * scale, radius };
     const speed = clamp((radius - 4) / (this.stickRadius - 4), 0, 1);
     const gain = speed / Math.max(1, len);
     joy[2] = x * gain;

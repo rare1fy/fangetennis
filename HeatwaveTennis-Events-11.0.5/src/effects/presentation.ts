@@ -177,6 +177,35 @@ export function pointCard(s: Match, g: CanvasRenderingContext2D, view: ScreenFra
   g.scale(z, z);
   g.rotate(-0.046);
   const w = drill ? 224 : 319;
+  // A rising fan of gold on a win. On a miss the red shards fall away
+  // beneath the strip. Keep both bursts short of the next serve.
+  if (s.motionOK && elapsed < 0.62) {
+    const t = elapsed / 0.62;
+    const n = s.qualityMode === '流畅' ? 3 : 6;
+    g.save();
+    for (let i = 0; i < n; i++) {
+      const u = clamp((t - i * 0.025) / 0.86, 0, 1);
+      const d = punch(u);
+      const side = i % 2 ? -1 : 1;
+      const rise = (i % 3) * 33 + 46;
+      g.globalAlpha = 1 - u * u;
+      const x = side * (w * (0.27 + 0.21 * (i % 3)) + 84 * d);
+      const y = own ? -44 - rise * d + u * u * 34 : 48 + rise * u * u + 37 * d;
+      g.save();
+      g.translate(x, y);
+      g.rotate((own ? 0.56 : -0.48) * side);
+      const h = (own ? -1 : 1) * (51 - 43 * u);
+      p.shape(
+        [[0, h], [12, 0], [0, -h * 0.7], [-8, 0]],
+        i % 3 ? accent : own ? yellow : '#ff5662',
+        '#071b4d',
+        3,
+      );
+      p.shape([[0, h * 0.85], [6, 1], [0, -h * 0.35]], white);
+      g.restore();
+    }
+    g.restore();
+  }
   p.shape(
     [
       [-w - 21, -53],
@@ -205,6 +234,18 @@ export function pointCard(s: Match, g: CanvasRenderingContext2D, view: ScreenFra
       [-w - 21, -54],
     ],
     accent,
+  );
+  if (s.motionOK && elapsed < 0.43) {
+    g.save();
+    g.clip();
+    const x = (2 * smooth(elapsed / 0.43) - 1) * (w + 80) * (own ? 1 : -1);
+    p.rect(x - 60, -66, 120, 14, p.grad(x - 60, 0, x + 60, 0, '#fff0', white, '#fff0'));
+    g.restore();
+  }
+  // Keep a contrasting edge on the settled card, even if the burst is skipped.
+  p.shape(
+    [[-w - 45, 47], [w - 14, 47], [w - 16, 54], [-w - 47, 54]],
+    own ? '#fff07a' : '#ffc6a8',
   );
   p.ink(label, -10, -6, drill ? 78 : 74, own ? yellow : white, 2 * w - 45);
   g.restore();

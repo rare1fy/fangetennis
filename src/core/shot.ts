@@ -1,6 +1,6 @@
 import type { Match } from './match';
 import { tempo } from './tempo';
-import { cpuLevel, resolveTactics } from './aim';
+import { cpuLevel, readAim, resolveTactics, stanceAim } from './aim';
 import {
   sets,
   legacyCombo,
@@ -17,6 +17,7 @@ import {
   awakenNames,
 } from './data';
 export function fire(game: Match, who: number, quality: number, offset: number, serve = false) {
+  const aim = readAim(game.aim[who]) ?? (!serve && quality === 2 ? stanceAim(game, who) : undefined);
   const me = who === 0,
     sign = me ? -1 : 1,
     id = me ? game.hero : game.opponent(),
@@ -1051,7 +1052,7 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
     if (finisher < 0 && !blade && [0, 2, 3, 5].includes(id))
       game.ball.duration = Math.max(game.ball.duration, id === 5 ? 0.44 : 0.395);
   }
-  resolveTactics(game, who, quality, serve, crushed);
+  resolveTactics(game, who, quality, serve, crushed, aim);
   if (combo === '24' || combo === '42')
     game.ball.fakeDepth =
       game.ball.tz +

@@ -5,13 +5,7 @@ import type { Match } from '../core/match';
 export function createRooms(game: Match, onFrame?: (game: Match, frame: number) => void) {
   let socket: ReturnType<typeof openSocket>;
   let generation = 0;
-  let lastAim = 0,
-    pendingAim: ReturnType<typeof setTimeout> | undefined;
-  function clearAim() {
-    clearTimeout(pendingAim);
-    pendingAim = undefined;
-    lastAim = 0;
-  }
+  let selection: { x: number; z: number; round: number; turn: number; phase: string } | undefined;
   let heartbeat: ReturnType<typeof setInterval>;
   let pingAt = 0,
     pendingPing = 0;
@@ -29,7 +23,7 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
     waitingAgain = false;
   function leave() {
     generation++;
-    clearAim();
+    selection = undefined;
     send({ op: 'leave' });
     clearInterval(heartbeat);
     resetPing();
@@ -62,7 +56,8 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
     const now = Date.now();
     current = visible && game.mode === 'play' ? [+x.toFixed(2), +z.toFixed(2)] : [0, 0];
     const next = current.join(',');
-    if (!force && (previous === next || now - last < 22)) return;
+    // Send a centered stick immediately, even when the last push was recent.
+    if (!force && (previous === next || (now - last < 22 && next !== '0,0'))) return;
     previous = next;
     last = now;
     // Piggyback a round trip on an existing input. Older room servers simply ignore the flag.
@@ -104,7 +99,6 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
       const close = () => {
         if (nonce !== generation) return;
         online = false;
-        clearAim();
         resetPing();
         generation++;
         socket?.close();
@@ -175,7 +169,10 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
                 return;
               }
               waitingAgain = false;
+              const resumed = game.mode === 'lan' && game.lan.status === 'hold';
               game.receiveLan(q, session);
+              if (resumed) previous = '';
+              syncAim(resumed);
               if (q.ladder) {
                 game.lan.ladder = q.ladder;
                 const { delta, score, rank, reason } = q.ladder;
@@ -219,14 +216,13 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
   }
   function active(on: boolean) {
     visible = on;
-    if (!on) {
-      resetPing();
-      clearAim();
-    }
+    if (!on) resetPing();
+    previous = '';
     current = [0, 0];
     send({ op: 'active', visible: on });
   }
   function again() {
+    selection = undefined;
     waitingAgain = true;
     game.reset('lan');
     game.lan = { status: 'again' };
@@ -248,22 +244,24 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
   function reserve(hold: boolean) {
     if (online && visible && game.net) send({ op: 'reserve', hold });
   }
+  // Only discrete desktop shortcuts need an aim packet. For touch, the room
+  // derives the return from the same player position that decides contact.
   function aim(x: number, z: number) {
-    if (!online || !visible || !game.net) return;
-    // Coalesce high-frequency pointer events, preserving the final direction.
-    const round = game.round,
-      turn = game.turns,
-      token = generation;
-    const flush = () => {
-      pendingAim = undefined;
-      if (token !== generation || !online || !visible || game.round !== round || game.turns !== turn) return;
-      lastAim = Date.now();
-      send({ op: 'aim', x, z, round, turn });
-    };
-    const wait = lastAim + 34 - Date.now();
-    clearTimeout(pendingAim);
-    if (wait > 0) pendingAim = setTimeout(flush, wait);
-    else flush();
+    if (!online || !visible || !game.net || game.mode !== 'play') return;
+    const { round, turns: turn, phase } = game;
+    selection = { x, z, round, turn, phase };
+    send({ op: 'aim', x, z, round, turn });
+  }
+  function syncAim(resumed: boolean) {
+    if (!selection) return;
+    const { x, z, round, turn, phase } = selection;
+    if (game.mode !== 'play' || game.round !== round || game.turns !== turn || game.phase !== phase) {
+      selection = undefined;
+      return;
+    }
+    if (game.aim[0][0] === x && game.aim[0][1] === z) return;
+    game.aim[0] = [x, z];
+    if (resumed) aim(x, z);
   }
   return { join, leave, menu, active, again, copy, openInvite, move, aim, reserve };
 }

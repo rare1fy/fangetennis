@@ -384,8 +384,11 @@ export function attachRooms(server: Server, publicURL: string, localURL = '') {
           continue;
         }
         if (!room.engine || room.done || missing) {
+          // A short hold can also reject a shot edit. Notify both clients
+          // on entry so they can reconcile it with the first resumed frame.
+          const enteringHold = missing && room.engine && !room.done && !room.paused;
           if (missing && room.engine && !room.done) room.paused = true;
-          if (now - room.lastPing > 1200) {
+          if (enteringHold || now - room.lastPing > 1200) {
             for (const p of ps)
               send(
                 p.socket,

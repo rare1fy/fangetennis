@@ -13,6 +13,7 @@ interface Display {
 // Sizes from the platform already include devicePixelRatio. Limit the total
 // framebuffer too: on desktop the 9:16 safe area is only part of the canvas.
 export const resolution = {
+  software: { width: 432, pixels: 640 * 1024 },
   showcase: { width: 1440, pixels: 1440 * 3200 },
   high: { width: 1170, pixels: 1170 * 2600 },
   auto: { width: 900, pixels: 1920 * 1080 },
@@ -216,6 +217,11 @@ export function createSurface(
     podium.uniforms.winner.value = +winner;
     renderer.render(podium.scene, camera);
   }
+  // When the browser presents the foreground directly, there is no texture
+  // upload or fullscreen draw at the end of the frame.
+  function finish() {
+    active = undefined;
+  }
   function compose(dirty = true, keepFrame = false) {
     const v = active ?? begin(resolution.auto);
     // Game overlays already include overscan. Studio controls share the actor's
@@ -234,5 +240,5 @@ export function createSurface(
     tex.dispose();
     renderer.dispose();
   }
-  return { renderer, resize, begin, drawCourt, background, compose, dispose };
+  return { renderer, resize, begin, drawCourt, background, compose, finish, dispose };
 }
