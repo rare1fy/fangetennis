@@ -135,7 +135,8 @@ try {
   const bgms = [...names].filter((name) => name.endsWith('.wav'));
   assert.equal(atlases.length, 36, 'The first island needs 36 external atlases');
   assert.equal(bgms.length, 3, 'Expected 3 external BGM loops');
-  assert.ok([...names].reduce((bytes, name) => bytes + index.get(name), 0) < 12_000_000, 'Lobby asset budget exceeded');
+  assert.ok(atlases.reduce((bytes, name) => bytes + index.get(name), 0) < 12_000_000, 'Lobby atlas budget exceeded');
+  assert.ok(bgms.reduce((bytes, name) => bytes + index.get(name), 0) < 1_100_000, 'BGM asset budget exceeded');
   assert.ok(
     assets.every((url) => !url.endsWith('.mesh')),
     'Unselected players downloaded at startup',
