@@ -1,6 +1,9 @@
 import { mini } from '../platform/mini';
+import { loadPack } from '../platform/stream';
 import { decodeLoop } from './ima';
 import lobby from '../assets/sounds/lobby.wav';
+import battle from '../assets/sounds/battle.wav';
+import climax from '../assets/sounds/climax.wav';
 import air from '../assets/sounds/air.wav';
 import arc from '../assets/sounds/arc.wav';
 import body from '../assets/sounds/body.wav';
@@ -94,11 +97,15 @@ const sources = {
 };
 export type SampleName = keyof typeof sources;
 export const sampleNames = Object.keys(sources) as SampleName[];
+const musicSources = { lobby, battle, climax };
+export type MusicName = keyof typeof musicSources;
+export const musicNames = Object.keys(musicSources) as MusicName[];
+const musicSet = new Set<string>(musicNames);
 const clips: Record<string, Int16Array> = {};
 
 function pcm(file: ArrayBuffer, name: string) {
-  if (name === 'lobby') {
-    clips.lobby = decodeLoop(file);
+  if (musicSet.has(name)) {
+    clips[name] = decodeLoop(file);
     return;
   }
   const h = new DataView(file);
@@ -143,12 +150,15 @@ let loaded: Promise<unknown> | undefined;
 export function preloadSamples() {
   if (loaded) return loaded;
   const pending: Promise<void>[] = [];
-  for (const [name, url] of Object.entries({ ...sources, lobby })) {
+  const packedMusic: MusicName[] = [];
+  for (const [name, url] of Object.entries({ ...sources, ...musicSources })) {
     if (url.startsWith('data:')) {
       pcm(inlineWav(url), name);
+    } else if (mini && url.startsWith('music:')) {
+      packedMusic.push(name as MusicName);
     } else if (!mini) {
-      // Vite's dev server exposes files individually. Production builds on
-      // both platforms inline all clips and never fetch audio at runtime.
+      // Vite's dev server and the online asset pack expose audio files by URL.
+      // Single-file web builds inline all clips as data URLs.
       pending.push(
         fetch(url)
           .then((r) => r.arrayBuffer())
@@ -157,13 +167,27 @@ export function preloadSamples() {
       );
     }
   }
+  if (packedMusic.length) {
+    pending.push(
+      loadPack('club')
+        .then(() => {
+          const table = (globalThis as typeof globalThis & { __tennisMusic?: Record<string, string> })
+            .__tennisMusic;
+          for (const name of packedMusic) {
+            const raw = table?.[name];
+            if (raw) pcm(inlineWav(raw), name);
+          }
+        })
+        .catch((err) => console.warn('无法加载背景音乐分包', err)),
+    );
+  }
   loaded = Promise.all(pending);
   return loaded;
 }
 
 export function makeBank(ctx: AudioContext) {
-  const buffers = new Map<SampleName | 'lobby', AudioBuffer>();
-  return (name: SampleName | 'lobby') => {
+  const buffers = new Map<SampleName | MusicName, AudioBuffer>();
+  return (name: SampleName | MusicName) => {
     const cached = buffers.get(name);
     if (cached) return cached;
     const samples = clips[name];

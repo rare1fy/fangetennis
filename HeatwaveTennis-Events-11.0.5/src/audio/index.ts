@@ -1,9 +1,11 @@
 import { mini } from '../platform/mini';
 import { preloadSamples } from './samples';
-import { makeMusic } from './music';
+import { makeMusic, type MusicTrack } from './music';
 import { makeCourtAudio } from './stage';
 
 type Stage = ReturnType<typeof makeCourtAudio>;
+
+export type { MusicTrack };
 
 export function createAudio() {
   let context: AudioContext | undefined;
@@ -11,16 +13,29 @@ export function createAudio() {
   let music: ReturnType<typeof makeMusic> | undefined;
   let effects = true,
     bgm = true;
-  let lobby = false;
+  let track: MusicTrack | null = null;
+  let muffled = false;
   let active = true,
     enabled = true,
     loaded = false;
+
+  function applyMusic() {
+    if (!active || !enabled) return;
+    music?.setTrack(bgm ? track : null, muffled);
+  }
+
   preloadSamples().then(() => {
-    if (active && enabled) music?.setLobby(lobby && bgm);
+    applyMusic();
   });
 
-  function unlock(home = lobby) {
-    lobby = home;
+  function unlock(home?: boolean) {
+    if (home === true) {
+      track = 'lobby';
+      muffled = false;
+    } else if (home === false && track === 'lobby') {
+      track = null;
+      muffled = false;
+    }
     if (!active || !enabled) return;
     try {
       if (!context) {
@@ -37,10 +52,10 @@ export function createAudio() {
       stage ??= makeCourtAudio(context);
       music ??= makeMusic(context);
       if (context.state === 'suspended') context.resume?.()?.catch?.(() => {});
-      music.setLobby(lobby && bgm);
+      music.setTrack(bgm ? track : null, muffled);
       if (!loaded) {
         loaded = true;
-        if (home && effects) stage.cue('load');
+        if (track === 'lobby' && effects) stage.cue('load');
       }
     } catch {
       /* The host can defer audio until a later user gesture. */
@@ -55,15 +70,21 @@ export function createAudio() {
     } else if (context) {
       context.resume?.()?.catch?.(() => {});
       stage?.enable();
-      music?.setLobby(lobby && bgm);
+      music?.setTrack(bgm ? track : null, muffled);
     }
   }
 
   return {
     unlock,
+    setMusic(next: MusicTrack | null, paused = false) {
+      track = next;
+      muffled = paused;
+      applyMusic();
+    },
     setLobby(value: boolean) {
-      lobby = value;
-      if (active && enabled) music?.setLobby(value && bgm);
+      track = value ? 'lobby' : null;
+      muffled = false;
+      applyMusic();
     },
     setChannels(fx: boolean, musicOn: boolean) {
       effects = fx;
@@ -91,10 +112,24 @@ export function createAudio() {
       if (active && enabled && effects) stage?.enable();
     },
     cue(...args: Parameters<Stage['cue']>) {
-      if (active && enabled && effects) stage?.cue(...args);
+      if (active && enabled && effects) {
+        stage?.cue(...args);
+        const name = args[0];
+        if (bgm && track && track !== 'lobby') {
+          if (name === 'point') music?.duck(0.72, 0.14, 0.24);
+          else if (name === 'flow' || name === 'ignite') music?.duck(0.74, 0.12, 0.22);
+        }
+      }
     },
     strike(...args: Parameters<Stage['strike']>) {
-      if (active && enabled && effects) stage?.strike(...args);
+      if (active && enabled && effects) {
+        stage?.strike(...args);
+        const [power, , hold] = args;
+        if (bgm && track && track !== 'lobby') {
+          if (power >= 4) music?.duck(0.58, Math.max(0.18, (hold || 0) + 0.14), 0.28);
+          else if (power === 3) music?.duck(0.78, 0.08, 0.18);
+        }
+      }
     },
     bounce(...args: Parameters<Stage['bounce']>) {
       if (active && enabled && effects) stage?.bounce(...args);

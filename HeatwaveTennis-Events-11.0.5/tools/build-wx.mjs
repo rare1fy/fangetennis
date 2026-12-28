@@ -17,6 +17,7 @@ const project = existsSync(projectFile) ? JSON.parse(readFileSync(projectFile, '
 const maxPack = 4 * 1048576;
 const imageBudget = maxPack - 16384; // Leave room for the pack entry and metadata.
 const images = new Map();
+const music = new Map();
 const rewarded = loadEnv('production', root, 'VITE_WX_REWARDED_ID').VITE_WX_REWARDED_ID?.trim() || '';
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
 
@@ -40,6 +41,12 @@ const bundle = await build({
           if (images.has(name) && images.get(name) !== path) throw Error('Duplicate PNG name ' + name);
           images.set(name, path);
           return { contents: JSON.stringify(name), loader: 'json' };
+        });
+        // Move large BGM loops out of the 4 MiB main package into the startup club subpackage.
+        context.onLoad({ filter: /[\\/]src[\\/]assets[\\/]sounds[\\/](lobby|battle|climax)\.wav$/ }, ({ path }) => {
+          const name = basename(path, '.wav');
+          music.set(name, path);
+          return { contents: JSON.stringify('music:' + name), loader: 'json' };
         });
       },
     },
@@ -153,6 +160,13 @@ for (const { name, index, file, data } of strips.sort((a, b) => b.data.length - 
   files[path] = data;
 }
 files[boot] += 'GameGlobal.__tennisImages=' + JSON.stringify(sheets) + ';\n';
+const musicData = Object.fromEntries(
+  [...music].sort(([a], [b]) => a.localeCompare(b)).map(([name, path]) => [
+    name,
+    'data:audio/wav;base64,' + readFileSync(path).toString('base64'),
+  ]),
+);
+files[boot] += 'GameGlobal.__tennisMusic=' + JSON.stringify(musicData) + ';\n';
 files['game.json'] = json({ deviceOrientation: 'portrait', showStatusBar: false, subpackages });
 for (const [name, contents] of Object.entries(files)) {
   const path = join(out, name);

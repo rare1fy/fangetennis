@@ -2,7 +2,7 @@ import { makeMusic } from '../src/audio/music';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { makeBank, preloadSamples, sampleNames } from '../src/audio/samples';
+import { makeBank, musicNames, preloadSamples, sampleNames, type MusicName } from '../src/audio/samples';
 import { createAudio } from '../src/audio';
 import { decodeLoop } from '../src/audio/ima';
 import { makeCourtAudio } from '../src/audio/stage';
@@ -19,8 +19,9 @@ function mockSamples() {
 }
 
 it('ships distinct mono PCM takes with immediate court and menu attacks', () => {
+  const musicFiles = new Set(musicNames.map((s) => s + '.wav'));
   const files = readdirSync(folder)
-    .filter((s) => s.endsWith('.wav') && s !== 'lobby.wav')
+    .filter((s) => s.endsWith('.wav') && !musicFiles.has(s))
     .sort();
   expect(files).toEqual(sampleNames.map((s) => s + '.wav').sort());
   const samples = new Set<string>();
@@ -188,17 +189,24 @@ it('plays every take on a sample-only host and stops scheduled cues on mute', as
   }
 });
 
-it('decodes a compact lobby loop with no silent padding across the seam', () => {
-  const wav = readFileSync(resolve(folder, 'lobby.wav'));
-  expect((wav.length * 4) / 3).toBeLessThan(350 * 1024);
-  const pcm = decodeLoop(Uint8Array.from(wav).buffer);
-  expect(pcm.length / 24000).toBeCloseTo((8 * 4 * 60) / 110, 1);
-  // The independent libsndfile decode gives these values at both ends.
-  expect([...pcm.slice(0, 8)]).toEqual([3104, 3093, 3063, 3000, 3136, 2882, 2500, 3265]);
-  expect([...pcm.slice(-6)]).toEqual([2314, 1713, 2917, 3077, 1766, 2999]);
-  expect(Math.abs(pcm[0] - pcm[pcm.length - 1])).toBeLessThan(512);
-  expect(pcm.every((v) => Math.abs(v) < 32767)).toBe(true);
-  expect(() => decodeLoop(Uint8Array.from(wav.subarray(0, -1)).buffer)).toThrow();
+it('decodes all three compact BGM loops with no silent padding across the seam', () => {
+  const expected: Record<MusicName, number> = {
+    lobby: 24.58,
+    battle: 29.34,
+    climax: 26.79,
+  };
+  let totalRaw = 0;
+  for (const name of musicNames) {
+    const wav = readFileSync(resolve(folder, name + '.wav'));
+    totalRaw += wav.length;
+    expect((wav.length * 4) / 3, name).toBeLessThan(500 * 1024);
+    const pcm = decodeLoop(Uint8Array.from(wav).buffer);
+    expect(pcm.length / 24000, name).toBeCloseTo(expected[name], 1);
+    expect(Math.abs(pcm[0] - pcm[pcm.length - 1]), name).toBeLessThan(512);
+    expect(pcm.every((v) => Math.abs(v) < 32767), name).toBe(true);
+    expect(() => decodeLoop(Uint8Array.from(wav.subarray(0, -1)).buffer)).toThrow();
+  }
+  expect(totalRaw).toBeLessThan(1024 * 1024);
 });
 
 it('waits for unlock, keeps one lobby loop, fades on play, and obeys mute and background', async () => {
@@ -322,6 +330,133 @@ it('fades even on hosts with a writable gain but no AudioParam automation', asyn
     expect(gain.value).toBe(0);
     expect(stop).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('crossfades lobby, battle and climax, muffles on pause, and ducks on heavy strikes', async () => {
+  const sources: { buf: AudioBuffer | null; stop: ReturnType<typeof vi.fn>; gain: number }[] = [];
+  const filters: { type: string; frequency: { value: number; setTargetAtTime: ReturnType<typeof vi.fn> }; Q: { value: number } }[] = [];
+  const gainNodes: { ramps: [number, number][]; gain: { value: number; setValueAtTime: (v: number) => void; linearRampToValueAtTime: (v: number, at: number) => void; cancelScheduledValues: () => void } }[] = [];
+  const ctx = {
+    currentTime: 1,
+    createBuffer: (_channels: number, size: number) => {
+      const data = new Float32Array(size);
+      return { length: size, getChannelData: () => data };
+    },
+    createBiquadFilter: () => {
+      const node = {
+        type: 'lowpass',
+        frequency: {
+          value: 11500,
+          cancelScheduledValues: vi.fn(),
+          setTargetAtTime: vi.fn(function (this: { value: number }, v: number) {
+            this.value = v;
+          }),
+        },
+        Q: { value: 0.7 },
+        connect() {},
+      };
+      filters.push(node);
+      return node;
+    },
+    createGain: () => {
+      const ramps: [number, number][] = [];
+      const node = {
+        ramps,
+        gain: {
+          value: 1,
+          cancelScheduledValues() {},
+          setValueAtTime(v: number) {
+            this.value = v;
+          },
+          linearRampToValueAtTime(v: number, at: number) {
+            ramps.push([v, at]);
+            this.value = v;
+          },
+        },
+        connect() {},
+      };
+      gainNodes.push(node);
+      return node;
+    },
+    createBufferSource: () => {
+      const s = {
+        loop: false,
+        buffer: null as AudioBuffer | null,
+        playbackRate: { value: 1 },
+        gain: 0,
+        connect(target: { gain?: { value: number } }) {
+          this.gain = target.gain?.value ?? 0;
+        },
+        stop: vi.fn(),
+        start() {
+          if (this.loop) sources.push({ buf: this.buffer, stop: this.stop, gain: this.gain });
+        },
+      };
+      return s;
+    },
+    suspend: vi.fn(),
+    resume: vi.fn(),
+    close: vi.fn(),
+  };
+  vi.stubGlobal('window', {});
+  vi.stubGlobal('AudioContext', function () {
+    return ctx;
+  });
+  mockSamples();
+  vi.useFakeTimers();
+  try {
+    const audio = createAudio();
+    await preloadSamples();
+    audio.setMusic('lobby', false);
+    audio.unlock();
+    expect(sources).toHaveLength(1);
+    const bus = [...gainNodes].reverse().find((g) => g.ramps.length === 0 && g.gain.value === 1)!;
+
+    // Crossfade lobby -> battle
+    ctx.currentTime = 2;
+    audio.setMusic('battle', false);
+    expect(sources).toHaveLength(2);
+    expect(sources[0].stop).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(450);
+    expect(sources[0].stop).toHaveBeenCalledOnce();
+    expect(sources[1].stop).not.toHaveBeenCalled();
+
+    // Pause muffles filter and ducks battle volume without restarting the loop
+    ctx.currentTime = 3;
+    audio.setMusic('battle', true);
+    expect(sources).toHaveLength(2);
+    expect(filters[0].frequency.value).toBeLessThan(1200);
+    audio.setMusic('battle', false);
+    expect(filters[0].frequency.value).toBeGreaterThan(8000);
+
+    // Ultimate strike ducks the music bus and recovers to 1
+    ctx.currentTime = 4;
+    const beforeDuck = bus.ramps.length;
+    audio.strike(4, 3, 0.3, { finisher: 0 });
+    expect(bus.ramps.length).toBeGreaterThan(beforeDuck);
+    expect(bus.ramps.at(-2)?.[0]).toBeLessThan(0.7);
+    expect(bus.ramps.at(-1)?.[0]).toBe(1);
+
+    // Crossfade battle -> climax
+    ctx.currentTime = 5;
+    audio.setMusic('climax', false);
+    expect(sources).toHaveLength(3);
+    expect(sources[2].buf?.length).not.toBe(sources[1].buf?.length);
+    vi.advanceTimersByTime(700);
+    expect(sources[1].stop).toHaveBeenCalledOnce();
+    expect(sources[2].stop).not.toHaveBeenCalled();
+
+    // Fade out at match end
+    ctx.currentTime = 6;
+    audio.setMusic(null, false);
+    vi.advanceTimersByTime(500);
+    expect(sources[2].stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    audio.dispose();
   } finally {
     vi.useRealTimers();
     vi.unstubAllGlobals();

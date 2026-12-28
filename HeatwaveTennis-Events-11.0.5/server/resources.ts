@@ -3,7 +3,13 @@ import { resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream';
 
-const mime = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mesh: 'application/octet-stream' };
+const mime = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  wav: 'audio/wav',
+  mesh: 'application/octet-stream',
+};
 type Asset = { file: string; start: number; size: number; type: string; tag: string };
 
 function readIndex(file: string) {
@@ -15,7 +21,7 @@ function readIndex(file: string) {
     if (end < 1) throw Error('Missing asset index');
     let start = end + 1;
     for (const [key, size] of JSON.parse(index.toString('utf8', 0, end))) {
-      const match = /^([a-f0-9]{64})\.(png|jpg|webp|mesh)$/.exec(key);
+      const match = /^([a-f0-9]{64})\.(png|jpg|webp|wav|mesh)$/.exec(key);
       if (!match || !Number.isSafeInteger(size) || size < 1) throw Error('Invalid asset index');
       files.set('/assets/' + key, { file, start, size, type: mime[match[2]], tag: '"' + match[1] + '"' });
       start += size;

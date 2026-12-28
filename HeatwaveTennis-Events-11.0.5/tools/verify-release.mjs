@@ -189,7 +189,7 @@ try {
   await page.waitForTimeout(650);
   const stage = await capture('03-首关挑战');
   await tap('开始挑战');
-  // On court the lobby loop fades out. Measure again after the transition.
+  // On court the lobby loop crossfades into the match battle BGM.
   await waitForLabels('导师', ':');
   await page.evaluate(() => window.resetPeaks());
   await page.waitForFunction(() => window.releaseView().started);
@@ -198,7 +198,7 @@ try {
   const { taps } = await view();
   assert.equal(taps.length, 10, '未收到十次可信触控');
   assert.ok(match.peaks.effects > 0.0001, '开赛后音效无输出');
-  assert.equal(match.peaks.music, 0, '大厅音乐未停止');
+  assert.ok(match.peaks.music > 0.0001, '开赛后战斗音乐无输出');
   assert.ok(home.labels.includes('商店') && home.labels.includes('0/30'), '未检测到 M1 新档大厅');
   assert.ok(map.labels.includes('奖杯'), '未检测到 M1 奖杯入口');
   assert.ok(

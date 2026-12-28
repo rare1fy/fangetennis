@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import sharp from 'sharp';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { jerseyAsset } from './jerseys.mjs';
 import { previewCast } from './preview.mjs';
@@ -38,11 +39,18 @@ const site = await viteBuild({
           const { buffer, extension } = await jerseyAsset(path);
           return moduleFor(add(buffer, extension));
         }
+        if (/\/src\/assets\/sounds\/(lobby|battle|climax)\.wav$/.test(path)) {
+          return moduleFor(add(readFileSync(path), 'wav'));
+        }
         if (!/\/src\/assets\/[^/]+\.png$/.test(path)) return;
         const bytes = readFileSync(path);
+        // Keep the source size and alpha mask for canvas atlas coordinates.
+        const webp = await sharp(bytes)
+          .webp({ quality: 91, alphaQuality: 100, smartSubsample: true, effort: 5 })
+          .toBuffer();
         if (path.endsWith('/splash.png'))
-          return moduleFor('data:image/png;base64,' + bytes.toString('base64'));
-        return moduleFor(add(bytes, 'png'));
+          return moduleFor('data:image/webp;base64,' + webp.toString('base64'));
+        return moduleFor(webp.length < bytes.length ? add(webp, 'webp') : add(bytes, 'png'));
       },
     },
   ],
