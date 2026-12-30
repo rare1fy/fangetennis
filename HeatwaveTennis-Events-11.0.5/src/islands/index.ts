@@ -277,38 +277,6 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
       boat.rotation.z = 0.06 * Math.sin(t * 2 + y);
     });
   }
-  const streaks = new Parts();
-  for (const [x, y] of [
-    [54, 194],
-    [812, 606],
-    [548, 1255],
-    [42, 538],
-    [680, 108],
-    [419, -78],
-    [52, -526],
-    [786, -291],
-    [412, -781],
-    [191, -820],
-    [62, 1347],
-    [938, 382],
-    [1097, 677],
-    [-184, 894],
-  ]) {
-    streaks.line(
-      0xcffffe,
-      [
-        [x, 2, y / S],
-        [x + 17, 2, y / S - 5],
-        [x + 40, 2, y / S + 1],
-        [x + 58, 2, y / S - 4],
-      ],
-      2.7,
-      14,
-      0.7,
-    );
-  }
-  const waves = streaks.mesh(mat);
-  decor.add(waves);
   const size = new T.Vector2(),
     v = new T.Vector4();
   const sail = {
@@ -478,7 +446,6 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     sea.uniforms.scroll.value = scroll;
     foam.material.uniforms.t.value = t;
 
-    waves.position.x = Math.sin(t * 0.83) * 7;
     // Reuse the animated destination model behind the last node of each route.
     for (let i = 0; i < islands.length; i++) {
       const node = islands[i];
@@ -613,6 +580,7 @@ export function createIslandScene(renderer: T.WebGLRenderer) {
     dispose() {
       for (const texture of posters.values()) texture.dispose();
       posters.clear();
+      sea.dispose();
       disposeScenes(scene, ...pads);
     },
   };

@@ -14,6 +14,23 @@ export const sessions = ['闪电单打', '标准单打', '海岛单打'];
 export function missHint(s: Match) {
   const p = s.ball;
   if (p.hidden || p.split || p.fooled) return '先守中线，等真球出现';
+  // In the first two gyms name the thumb movement and the visible target.
+  if (p.firstGap && s.activitySlot < 20) {
+    switch (p.firstGap) {
+      case 'left': return '往左拖进落点圈';
+      case 'right': return '往右拖进落点圈';
+      case 'short': return '短球，往上拖进圈';
+      case 'deep': return '深球，往下拖进圈';
+      case 'near': return '进圈站稳，自动回击';
+    }
+  }
+  switch (p.firstGap) {
+    case 'left': return '提前往左，赶在落地前';
+    case 'right': return '提前往右，赶在落地前';
+    case 'short': return '短球要提前往前跑';
+    case 'deep': return p.lift ? '被挑过头了，向后撤' : '深球要提前往后撤';
+    case 'near': return '对准金环，落地前站稳';
+  }
   if (p.lift && s.z < 6) return '被挑过头了，向后撤';
   const x = p.tx - s.x,
     z = Math.abs(p.tz) - s.z;

@@ -13,7 +13,7 @@ function memory() {
 }
 function finish(g: Match, side: number) {
   g.score[side] = g.target - 1;
-  g.score[1 - side] = g.target - 3;
+  g.score[1 - side] = Math.max(0,g.target - 3);
   g.won(side);
   g.won(side);
 }
@@ -47,7 +47,7 @@ it('keeps old totals and attributes completed local matches exactly once per pla
     games: 2,
     wins: 1,
     scored: 11,
-    conceded: 11,
+    conceded: 10,
     perfect: 7,
     longest: 25,
     casts: 6,

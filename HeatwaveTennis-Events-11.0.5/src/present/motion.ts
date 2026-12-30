@@ -1,4 +1,4 @@
-import { flightRatio } from '../core/flight';
+import { bounceRatio, flightRatio, tapeHeight } from '../core/flight';
 import type { CourtFrame } from './state';
 import { clamp } from '../core/data';
 import type { SwingState } from '../core/types';
@@ -41,22 +41,29 @@ export interface Stride {
   forward: number;
 }
 
-// The court and the projected effects must apply precisely the same contact shake.
+type Impact = { force?: number; to: number; stop?: number; age?: number; cutIn?: boolean };
+
+// Ultimates wind up before contact. Perfect shots pause on contact.
+// Keep the flash, squash and camera on the same beat as the strike sound.
+export function impactAge(ball: Impact, hitstop: number) {
+  return (ball.age || 0) + (ball.cutIn ? -hitstop : Math.max(0, (ball.stop || 0) - hitstop));
+}
+
 export function frameImpact(
-  ball: { force?: number; to: number; stop?: number; age?: number },
+  ball: Impact,
   hitstop: number,
   phase: string,
   motionOK: boolean,
 ) {
-  const { force, age = 0, stop = 0 } = ball;
-  const t = Math.min(0.075, stop) + (age > 0 ? age : -hitstop);
+  const { force } = ball;
+  const t = impactAge(ball, hitstop);
   const kick =
     motionOK && phase === 'live' && force && t >= 0 && t <= 0.26
       ? [0, 0, 4, 9, 15][force] * clamp(1 - t / [1, 0.08, 0.135, 0.175, 0.235][force], 0, 1) ** 2
       : 0;
   return {
-    x: kick * Math.sin(119 * t + 0.7),
-    y: (ball.to ? 1 : -1) * kick * Math.cos(95 * t),
+    x: kick * 0.38 * Math.sin(52 * t + 0.7),
+    y: (ball.to ? 1 : -1) * kick * Math.cos(45 * t),
     zoom: 1 + kick * 0.003,
   };
 }
@@ -236,11 +243,30 @@ export function readReturn(state: CourtFrame, side: number, x: number, z: number
     py = p.h,
     pz = p.z;
   if (p.bounced) {
-    const speed = (p.drop ? 0.8 : 3.55) / (p.airTime || 0.52);
-    eta = Math.max(0, reach / speed);
-    pz += s * eta * speed;
+    const span = p.bounceSpan ?? (p.drop ? 0.8 : 3.55);
+    const duration = p.airTime || 0.52;
+    if (span && reach / span > 0) {
+      const q = clamp((p.age - (p.touchAge ?? p.age)) / duration, 0, 1);
+      const target = bounceRatio(q, p.carry) + reach / span;
+      if (target > 1) return;
+      let lo = q, hi = 1;
+      for (let i = 0; i < 9; i++) {
+        const mid = (lo + hi) / 2;
+        if (bounceRatio(mid, p.carry) < target) lo = mid;
+        else hi = mid;
+      }
+      eta = (hi - q) * duration;
+      pz += s * reach;
+    }
   } else if (p.finisher === 1) {
-    eta = Math.max(0, p.duration - p.age - (planted ? 0 : 0.024));
+    const remaining = p.duration - p.age;
+    eta = Math.max(0, remaining - (planted ? 0 : 0.024));
+    if (p.mix === 3) {
+      // The descending lightning hook swings back to the mark. Aim the
+      // racket at its position on contact, before applying the drill clock.
+      const left = Math.max(0, remaining - eta);
+      px = p.tx + Math.sign(p.tx || 1) * 1.87 * Math.sin(Math.PI * left / 0.3);
+    }
     py = planted ? 0.85 : Math.min(p.h, 2.1);
   } else {
     const span = Math.max(0.001, (p.tz - p.sz) * s);
@@ -260,9 +286,10 @@ export function readReturn(state: CourtFrame, side: number, x: number, z: number
     px += (p.tx - p.x) * ((next - r) / Math.max(0.0001, 1 - r));
     pz = p.sz + s * next * span;
     const arc = (p.h - p.sh * (1 - r)) / Math.max(0.001, r * (1 - r));
-    py = (1 - next) * (p.sh + arc * next);
+    py = p.drop && !p.combo ? tapeHeight(p, next, net) : (1 - next) * (p.sh + arc * next);
     if (!planted && next === 1) eta += Math.max(0, depth - s * p.tz) * 0.13;
   }
+  if (state.slowPractice && !side && p.united) eta *= 2;
   if (eta > 0.25 || py > 2.72 || Math.abs(px - x) > 3.45) return;
   const gap = (x - px) * s;
   const high = py > 1.85;

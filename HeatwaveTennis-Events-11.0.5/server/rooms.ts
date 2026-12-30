@@ -3,6 +3,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { IncomingMessage, Server } from 'node:http';
 import { Match } from '../src/core/match';
 import { validSlots } from '../src/core/stickers';
+import { packGrowth } from '../src/net/roomGrowth';
 import { cloud, identify } from './accounts';
 import { createLadder, type LadderResult } from './ladder';
 
@@ -28,6 +29,7 @@ interface Player {
   reactions: ReturnType<typeof reactions>;
   rematch?: ReturnType<typeof reactions>;
   syncReactions: boolean;
+  compact?: boolean;
   awaySince: number;
 }
 interface Room {
@@ -283,6 +285,9 @@ export function attachRooms(server: Server, publicURL: string, localURL = '') {
           room.players.push(player);
           if (room.players.length === 2) start(room);
         }
+        // Context-takeover deflate already handles repeated fields. Native
+        // sockets without that extension benefit from the compact format.
+        player.compact = body.compact === 1 && !socket.extensions.includes('permessage-deflate');
         clearTimeout(connectTimer);
         const url =
           publicURL ||
@@ -423,17 +428,23 @@ export function attachRooms(server: Server, publicURL: string, localURL = '') {
           room.clock += 1000 / 60;
         }
         if (room.clock < now - 100) room.clock = now;
-        if (now - room.sent < 30) continue;
-        room.sent = now;
+        // Pace snapshots by simulation ticks. Using wall time here turns a
+        // slightly early second tick into a three-tick gap on Windows.
+        if (room.sent && room.clock - room.sent < 2 * (1000 / 60) - 0.01) continue;
+        room.sent = room.clock;
         for (const [side, p] of ps.entries()) {
           const frame = room.engine.state(side);
           if (room.ranked && frame.done) {
             endRanked(room);
             break;
           }
-          if (frame.done || p.socket.bufferedAmount < 65536) {
+          // Under backpressure prefer the next complete snapshot to a long
+          // queue of obsolete poses. Scores and final packets must still go out.
+          if (frame.done || p.socket.bufferedAmount < 16 * 1024) {
             // Send only once per game/connection, never on every simulation tick.
-            send(p.socket, p.syncReactions ? { ...frame, ...ps[1 - side].reactions } : frame);
+            const rows = p.compact && !p.syncReactions && !frame.done && packGrowth(frame.growth);
+            if (rows) send(p.socket, { ...frame, growth: undefined, g1: rows });
+            else send(p.socket, p.syncReactions ? { ...frame, ...ps[1 - side].reactions } : frame);
             p.syncReactions = false;
           }
           if (frame.done) room.done = true;

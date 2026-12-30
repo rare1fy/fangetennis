@@ -84,8 +84,17 @@ export function grandstand(scene: T.Scene, seats: number[][], pick: (colors: num
     mat.set(w * cos, 0, d * sin, x, 0, h, 0, y, -w * sin, 0, d * cos, z, 0, 0, 0, 1);
     group.setMatrixAt(i, mat);
   }
-  let last = -1;
+  let last = -1, coarse = false;
   function update(state: CourtFrame, compact: boolean, camera?: T.Camera) {
+    // In compact view spectators occupy about 10 px. Retain the full crowd
+    // and the old colours and timing, with fewer rings on those tiny spheres.
+    if (compact !== coarse) {
+      coarse = compact;
+      bodies.geometry.dispose();
+      features.geometry.dispose();
+      bodies.geometry = compact ? new T.SphereGeometry(1, 6, 4) : new T.SphereGeometry(1, 8, 5);
+      features.geometry = compact ? new T.SphereGeometry(1, 4, 3) : new T.SphereGeometry(1, 5, 3);
+    }
     const excited = state.ace || state.hot();
     const hands = state.motionOK && !compact && (state.phase === 'point' || excited);
     // A camera cut can reveal new seats even on a paused animation tick.

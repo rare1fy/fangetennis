@@ -1,3 +1,4 @@
+import { openWhenReady } from './chestClock';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Match } from '../src/core/match';
 import { islandConfig, islandKey, unlocked } from '../src/core/islandTour';
@@ -5,9 +6,9 @@ import { goalsFor, prizeFor, starCount, unlockedPrize } from '../src/core/m1';
 import {
   buyLook,
   drawStickerPack,
-  exclusiveGoods,
+  exclusiveGoods, tideGoods,
   hasLook,
-  shopGoods,
+  shopGoods, seriesGoods,
   shopStickers,
   usable,
   wearLook,
@@ -31,7 +32,7 @@ it('takes one fresh Match through 100 island clears, 300 stars, all honors and a
   expect(g.islands.cleared).toEqual(Array(10).fill(0));
   expect(g.islands.m1.stars).toEqual(Array(100).fill(0));
   expect(g.gear.owned).toEqual([0, 1, 2, 3, 4, 5]);
-  expect(usable(g, drawStickerPack)).toBe('locked');
+  expect(usable(g, drawStickerPack)).toBe('short');
   expect(buyLook(g, drawStickerPack.id)).toBeUndefined();
 
   let losses = 0,
@@ -87,6 +88,10 @@ it('takes one fresh Match through 100 island clears, 300 stars, all honors and a
     expect(g.activitySlot).toBe(slot);
     expect(g.m1Result).toBeNull();
     const goals = goalsFor(slot);
+    if (g.court) {
+      g.court.opportunities = goals[2].min;
+      g.court.successes = skills ? goals[2].min : 0;
+    }
     g.stat.perfect = skills ? (goals.find((v) => v.key === 'perfect')?.min ?? 0) : 0;
     g.stat.longest = skills ? (goals.find((v) => v.key === 'longest')?.min ?? 2) : 2;
     g.score = side ? [1, g.target - 1] : [g.target - 1, 1];
@@ -123,9 +128,9 @@ it('takes one fresh Match through 100 island clears, 300 stars, all honors and a
       tiers[tier]++;
       pieces += tier;
       const expected = box.items.map((id) => ({ id, shards: receive(id) }));
-      const loot = g.takeChest(index);
+      const loot = openWhenReady(g, index);
       expect(loot).toEqual(expected);
-      expect(g.takeChest(index)).toEqual([]);
+      expect(openWhenReady(g, index)).toEqual([]);
       if (pieces === 1) {
         const id = loot[0].id;
         expect(g.equipItem(id)).toBe(true);
@@ -183,7 +188,7 @@ it('takes one fresh Match through 100 island clears, 300 stars, all honors and a
     if (slot === 9) {
       expect(starCount(g.islands.m1, 0)).toBe(29);
       expect(g.claimPrize(0, 30)).toBe(false);
-      expect(finish(0, 1)).toMatchObject({ before: 3, earned: 4, after: 7, master: true, boss: false });
+      expect(finish(0, 1)).toMatchObject({ before: 3, earned: 6, after: 7, master: true, boss: false });
       expect(g.islands.m1.chestSeq).toBe(10);
       expect(usable(g, shopGoods[0])).toBe('short');
     }
@@ -193,7 +198,8 @@ it('takes one fresh Match through 100 island clears, 300 stars, all honors and a
     expect(unlockedPrize(restart().islands.m1, gym)).toEqual(due);
     for (const stars of due.reverse()) claim(gym, stars);
     expect(unlockedPrize(g.islands.m1, gym)).toEqual([]);
-    for (const item of shopGoods) {
+    // Budget for the original collection and 21 sticker draws on this run.
+    for (const item of shopGoods.filter(item => !seriesGoods.includes(item))) {
       if (item.slot === 'sticker' || usable(g, item) !== 'buy') continue;
       expect(buyLook(g, item.id)).toEqual(item);
       spent += item.price;
@@ -224,27 +230,28 @@ it('takes one fresh Match through 100 island clears, 300 stars, all honors and a
   expect(g.islands.m1.stars).toEqual(Array(100).fill(7));
   expect(g.islands.m1.claimed).toEqual(Array(10).fill(63));
   expect(g.islands.m1.firstPick[0]).toBe(true);
-  expect(g.islands.m1.stickers).toEqual(expect.arrayContaining(Array.from({ length: 15 }, (_, i) => 66 + i)));
-  expect(exclusiveGoods).toHaveLength(23);
-  for (const item of exclusiveGoods) {
+  expect(g.islands.m1.tickets).toBe(15);
+  expect(exclusiveGoods).toHaveLength(27);
+  // Five return matches are independent of the 100 first wins.
+  const standard = exclusiveGoods.filter(item => !tideGoods.includes(item) && item.id!=='frame-legend');
+  expect(standard).toHaveLength(23);
+  for (const item of tideGoods) expect(hasLook(g, item)).toBe(false);
+  for (const item of standard) {
     expect(hasLook(g, item)).toBe(true);
     expect(buyLook(g, item.id)).toBeUndefined();
     expect(wearLook(g, item.id)).toBe(true);
     expect(g.islands.m1.wear[item.slot]).toBe(item.id);
   }
-  for (let i = 0; i < 6; i++) {
-    expect(buyLook(g, drawStickerPack.id)?.price).toBe(60);
-    spent += drawStickerPack.price;
+  for (let i = 0; i < 21; i++) {
+    const item = buyLook(g, drawStickerPack.id)!;
+    expect(stickers.has(item.sticker)).toBe(false);
+    stickers.add(item.sticker);
+    if (i >= 15) spent += drawStickerPack.price;
     balance();
   }
-  expect(usable(g, drawStickerPack)).toBe('sold');
-  expect(buyLook(g, drawStickerPack.id)).toBeUndefined();
-  for (const item of shopStickers.filter((v) => v.price === 100)) {
-    expect(buyLook(g, item.id)).toEqual(item);
-    spent += item.price;
-    balance();
-  }
-  expect(spent).toBe(1580);
+  expect(g.islands.m1.tickets).toBe(0);
+  for (const item of shopStickers) expect(buyLook(g, item.id)).toBeUndefined();
+  expect(spent).toBe(1180);
   const missing = Array.from({ length: 90 }, (_, i) => i).find((id) => !g.gear.owned.includes(id))!;
   expect(g.redeemItem(missing)).toBe(true);
   expect(g.redeemItem(missing)).toBe(false);
@@ -254,12 +261,8 @@ it('takes one fresh Match through 100 island clears, 300 stars, all honors and a
   const h = restart();
   expect(h.islands.cleared).toEqual(Array(10).fill(10));
   expect(h.islands.boxes).toEqual([]);
-  expect(h.islands.m1.stickers.slice().sort((a, b) => a - b)).toEqual([
-    ...Array.from({ length: 12 }, (_, i) => 48 + i),
-    ...[...stickers].sort((a, b) => a - b),
-    ...Array.from({ length: 15 }, (_, i) => 66 + i),
-  ]);
-  for (const item of [...shopGoods, ...shopStickers, ...exclusiveGoods]) expect(hasLook(h, item)).toBe(true);
+  expect(new Set(h.islands.m1.stickers)).toEqual(stickers);
+  for (const item of [...shopGoods, ...standard].filter(v => !seriesGoods.includes(v) && v.slot !== 'sticker')) expect(hasLook(h, item)).toBe(true);
   for (let gym = 0; gym < 10; gym++) expect(unlockedPrize(h.islands.m1, gym)).toEqual([]);
   console.log('M1 full tour', {
     base,

@@ -42,6 +42,9 @@ export function createClay(scene: T.Scene) {
     6,
   );
   scuffs.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  // Declare the actual instance-colour shader variant before court warmup.
+  scuffs.instanceColor = new T.InstancedBufferAttribute(new Float32Array(scuffs.count * 3), 3)
+    .setUsage(T.DynamicDrawUsage);
   scuffs.frustumCulled = false;
   scuffs.visible = false;
   scene.add(scuffs);

@@ -7,6 +7,7 @@ import { updateEchoes, type Echo } from "./courtEcho";
 import { vinylPose, vinylUpper } from "./Vinyl42.mjs";
 import * as T from "three";
 import { athlete as podiumPlayer, pose, emotion, type Athlete } from "./athletes";
+import { batchCourtSkin } from "./courtSkin";
 import { createRallyPose } from "./eventsPose";
 import { frameCourt } from "./direction";
 import { createClay } from "./clay";
@@ -44,6 +45,8 @@ export function createCourt(
   drawCourt: DrawCourt,
   initial: CourtFrame,
   makeCanvas: (width: number, height: number) => HTMLCanvasElement,
+  software = false,
+  groupSkin = false,
 ) {
   let state = initial;
   const V = T.Vector3,
@@ -67,6 +70,8 @@ export function createCourt(
     mats,
     dummy,
   } = createArena(scene);
+  // Match the selection screen's shader warmup to the first software draw.
+  if (software) sun.castShadow = state.qualityMode === "高清";
   const rallyPose = createRallyPose(true);
   const clay = createClay(scene);
   const { dragon, crestGeo, scalePart, ribbons, flightGlow } = createRibbons(
@@ -76,10 +81,19 @@ export function createCourt(
     sphere,
     () => state,
   );
+  // Mentors may join on the same point. Keep their per-material layer
+  // values while reusing programs already drawn by the two starters.
+  const shareLayers = !software && renderer.capabilities?.isWebGL2 === true &&
+    renderer.extensions.has("KHR_parallel_shader_compile");
+  const courtAthlete = (id: number, opaque = true) => {
+    const model = athlete(id, opaque, software, shareLayers);
+    if (opaque && groupSkin) batchCourtSkin(model);
+    return model;
+  };
   const models: Athlete[] = [];
   function player(i: number) {
     if (models[i]) return models[i];
-    const a = athlete(i);
+    const a = courtAthlete(i);
     a.traverse((m) => {
       if (m instanceof T.Mesh && m.geometry.attributes.position.count > 60)
         m.castShadow = true;
@@ -88,15 +102,62 @@ export function createCourt(
     models[i] = a;
     return a;
   }
-  function prepare(hero: number) {
+  // WebGLRenderer.compile only visits colour materials. Warm the court's
+  // two depth variants in the shadow pass colour space while waiting in a
+  // room. Keep their cache references until this renderer is disposed.
+  const depthProbes: T.MeshDepthMaterial[] = [];
+  function prepareShadows() {
+    const target = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    const previous = renderer.getRenderTarget();
+    const probes = new T.Scene();
+    const geometry = new T.BufferGeometry();
+    const mapped = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.BackSide, map: penumbra });
+    const skinned = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.BackSide });
+    depthProbes.push(mapped, skinned);
+    probes.add(new T.Mesh(geometry, mapped), new T.SkinnedMesh(geometry, skinned));
+    try {
+      renderer.setRenderTarget(target);
+      renderer.compile(probes, camera, scene);
+    } finally {
+      renderer.setRenderTarget(previous);
+      target.dispose();
+      geometry.dispose();
+    }
+  }
+  let queuedShaders = false;
+  // r162 defers shader reflection until the first draw. Use one existing
+  // menu idle slot per completed program. Never wait for linking or drain
+  // this list on a countdown frame.
+  const menuPrograms: (T.WebGLProgram & { isReady?(): boolean })[] = [];
+  function prepare(hero: number, idle = false) {
     // Reuse the ordinary six-slot roster instead of keeping a separate
     // preview model. Mentors and opponents are still chosen by the match.
     if (!models[hero]) player(hero).visible = false;
     // r162 queues shader links in compile() and reads uniforms on first
     // draw. Submit while choosing a match, never block waiting for a program.
-    if (renderer.extensions.has("KHR_parallel_shader_compile")) {
-      renderer.compile(scene, camera);
+    if (!queuedShaders) {
+      if (renderer.extensions.has("KHR_parallel_shader_compile")) {
+        const programs = idle && groupSkin ? renderer.info?.programs : undefined;
+        const count = programs?.length ?? 0;
+        // The local racket is fitted lazily during matches. Queue its actual
+        // colour shader while the player is still in the room.
+        if (programs && hero === state.hero) {
+          equipRacket(models[hero].parts.Racket, activeRacket(state, 0), 0, -1, false, false, state.islands?.m1?.wear.racket);
+        }
+        renderer.compile(scene, camera);
+        if (programs && sun.castShadow && state.qualityMode !== "流畅") prepareShadows();
+        if (programs) menuPrograms.push(...programs.slice(count));
+      }
+      queuedShaders = true;
+    } else if (idle && menuPrograms.length) {
+      const program = menuPrograms[0];
+      if (program.program && program.isReady && renderer.info.programs?.includes(program)) {
+        if (!program.isReady()) return false;
+        program.getUniforms();
+      }
+      menuPrograms.shift();
     }
+    return menuPrograms.length === 0;
   }
   const shade = (
     x: number,
@@ -222,7 +283,10 @@ export function createCourt(
   const crowd = grandstand(scene, fans, choiceSeed);
   // The surface expands the lens for the actual display immediately before
   // rendering. Cull here, after that adjustment and before instance uploads.
-  scene.onBeforeRender = (_renderer, _scene, lens) => crowd.update(state, compact, lens);
+  scene.onBeforeRender = (_renderer, _scene, lens) => {
+    crowd.update(state, compact, lens);
+    cullDeck?.(lens);
+  };
   const lights = harborLights(scene);
   // Ground decals participate in the court depth test. Opaque shoes occlude the ring.
   function decal(
@@ -514,6 +578,7 @@ export function createCourt(
   let podium: Athlete;
   function celebrate(frame: CourtFrame, t: number, win: boolean) {
     state = frame;
+    if (menuPrograms.length) menuPrograms.length = 0;
     if (!prize) {
       prize = new T.Scene();
       prize.add(
@@ -612,7 +677,7 @@ export function createCourt(
     scene.add(beam);
     return { x, z, s, beam };
   });
-  batchScenery();
+  const cullDeck = batchScenery(software);
   const windFlags = eventPennants(scene);
   const eventsOnCourt = courtEvents(scene);
   const eventTints = [
@@ -938,22 +1003,9 @@ export function createCourt(
       }
     });
   }
-  function partnerSwing(
-    side: number,
-    m: Athlete,
-    shot: Swing,
-    swingTime: number,
-  ) {
-    const cache = partners[side];
-    if (cache.active) cache.active.visible = false;
-    if (!shot?.combo || state.phase !== "live" || state.ball.to === side)
-      return;
-    // The charge moves during hitstop on the same clock as the striker.
-    const limit = shot.ult ? .52 : .4;
-    const age = swingTime * .4 / limit;
-    if (age < 0 || age >= .4) return;
-    const id = shot.guest,
-      projection = (cache[id] ??= athlete(id));
+  function guestModel(side: number, id: number) {
+    // Transparent partners need per-part sorting across the whole body.
+    const projection = (partners[side][id] ??= courtAthlete(id, false));
     if (!projection.parent) {
       const colors = new Set<T.MeshStandardMaterial>();
       projection.traverse((o) => {
@@ -968,6 +1020,61 @@ export function createCourt(
       projection.tones = colors;
       scene.add(projection);
     }
+    return projection;
+  }
+  // Submit only the confirmed partner's transparent shaders after a countdown
+  // frame has been drawn. No offscreen pass, duplicate model or gameplay tick.
+  let readyDrawn = false;
+  // Three r162 queues links in compile(), but defers uniform and attribute
+  // discovery to first use. Its nonblocking isReady() is absent from @types.
+  const partnerPrograms: (T.WebGLProgram & { isReady?(): boolean })[] = [];
+  function readPartnerProgram() {
+    if (state.phase !== "ready") {
+      partnerPrograms.length = 0;
+      return;
+    }
+    const program = partnerPrograms[0];
+    if (program.program && program.isReady && renderer.info.programs?.includes(program)) {
+      if (!program.isReady()) return;
+      program.getUniforms();
+    }
+    partnerPrograms.shift();
+  }
+  function warmPartner() {
+    const wasReady = readyDrawn;
+    readyDrawn = state.phase === "ready";
+    if (!wasReady || !readyDrawn || software) return;
+    for (let side = 0; side < 2; side++) {
+      const d = state.growth[side];
+      const id = d?.opener ?? (d?.level ? d.perks[0] : undefined);
+      if (id == null || !Number.isInteger(id) || id < 0 || id >= 6 || partners[side][id]) continue;
+      if (!renderer.extensions.has("KHR_parallel_shader_compile")) return;
+      const projection = guestModel(side, id);
+      projection.visible = false;
+      const programs = shareLayers ? renderer.info?.programs : null;
+      const count = programs?.length ?? 0;
+      renderer.compile(projection, camera, scene);
+      if (programs) {
+        for (let i = count; i < programs.length; i++) partnerPrograms.push(programs[i]);
+      }
+      return;
+    }
+  }
+  function partnerSwing(
+    side: number,
+    m: Athlete,
+    shot: Swing,
+    swingTime: number,
+  ) {
+    const cache = partners[side];
+    if (cache.active) cache.active.visible = false;
+    if (!shot?.combo || state.phase !== "live" || state.ball.to === side)
+      return;
+    // The charge moves during hitstop on the same clock as the striker.
+    const limit = shot.ult ? .52 : .4;
+    const age = swingTime * .4 / limit;
+    if (age < 0 || age >= .4) return;
+    const id = shot.guest, projection = guestModel(side, id);
     cache.active = projection;
     projection.visible = true;
     const t = age / .4;
@@ -998,12 +1105,12 @@ export function createCourt(
     flightGlow.value = p.bounced
       ? clamp(1 - (state.time - state.lastDrop) / 0.24, 0, 1)
       : 0.48 + 0.52 * clamp((p.age || 0) * 7, 0, 1);
-    fist.children.forEach((part, j) => {
+    if (kind === 0) fist.children.forEach((part, j) => {
       if (j >= 10)
         part.scale.y =
           1.5 + (j % 3) * 0.46 + 0.38 * Math.sin(state.time * 17 + j * 2);
     });
-    starArc.rotation.y = state.time * 4;
+    if (kind === 5) starArc.rotation.y = state.time * 4;
     iceGuards.forEach((guard, i) => {
       guard.visible = on && !!state.wards[i];
       if (!guard.visible) return;
@@ -1028,7 +1135,7 @@ export function createCourt(
       if (seat.id !== id) {
         if (seat.model) scene.remove(seat.model);
         seat.pool ??= [];
-        seat.model = seat.pool[id] ??= athlete(id);
+        seat.model = seat.pool[id] ??= courtAthlete(id);
         seat.id = id;
         scene.add(seat.model);
       }
@@ -1114,11 +1221,13 @@ export function createCourt(
     ice.visible =
       state.lastMark?.kind === 2 && state.time - state.lastDrop < 0.52;
     sunstar.visible = kind === 5;
-    fist.position.copy(pos);
-    fist.lookAt(p.tx, 0.2, p.tz + (p.to ? -2 : 2));
-    fist.scale.setScalar(1.13 + 0.065 * Math.sin(p.age * 16 || 0));
-    twinFist.scale.copy(fist.scale);
-    fork.position.copy(pos);
+    if (fist.visible) {
+      fist.position.copy(pos);
+      fist.lookAt(p.tx, 0.2, p.tz + (p.to ? -2 : 2));
+      fist.scale.setScalar(1.13 + 0.065 * Math.sin(p.age * 16 || 0));
+      twinFist.scale.copy(fist.scale);
+    }
+    if (fork.visible) fork.position.copy(pos);
     for (const [j, pillar] of [leadIce, twinIce].entries()) {
       pillar.visible = p.combo === "24" && !!p.split;
       if (pillar.visible) {
@@ -1144,9 +1253,11 @@ export function createCourt(
       ice.scale.set(0.87 * melt, 0.84 * rise * melt, 0.87 * melt);
     }
     fork.scale.set(1.2, 1.8, 1.2);
-    sunstar.position.copy(pos);
-    sunstar.rotation.z = state.time * 6;
-    sunstar.scale.setScalar(1.19 + 0.17 * Math.cos(state.time * 10));
+    if (sunstar.visible) {
+      sunstar.position.copy(pos);
+      sunstar.rotation.z = state.time * 6;
+      sunstar.scale.setScalar(1.19 + 0.17 * Math.cos(state.time * 10));
+    }
     voids.forEach((m, i) => {
       m.visible = kind === 4 && (!i || (!!p.split && !(i === 2 && p.trimmed)));
       if (!m.visible) return;
@@ -1269,6 +1380,7 @@ export function createCourt(
     });
   }
   let compact = false,
+    shadowDeferred = false,
     previousCourt = -1,
     slowFrames = 0,
     fastFrames = 0;
@@ -1280,27 +1392,35 @@ export function createCourt(
     begin: (compact: boolean) => void,
   ) {
     state = frame;
+    if (menuPrograms.length) menuPrograms.length = 0;
+    // Resolve at most one completed link before submitting the next scene.
+    if (partnerPrograms.length) readPartnerProgram();
     // Use hysteresis and switch between points to avoid visible resizing during play.
-    if (ms > 0 && state.qualityMode === "自动") {
+    if (!software && ms > 0 && state.qualityMode === "自动") {
       // A slow device may only render a handful of countdown frames. Count
       // sustained stalls too, so the first rally can start in compact mode.
       slowFrames = clamp(slowFrames + (ms > 60 ? 4 : ms > 24 ? 1 : -1), 0, 32);
       fastFrames = ms < 18 ? fastFrames + 1 : 0;
     }
-    const low =
-      state.qualityMode === "自动"
-        ? state.phase === "live"
-          ? compact
-          : compact
-            ? fastFrames < 150
-            : slowFrames >= 16
-        : state.qualityMode === "流畅";
+    // A known software rasterizer already uses the smaller framebuffer.
+    // Match its first depth pass and scenery to that budget. Respect HD.
+    const low = state.qualityMode === "自动"
+      ? software || (state.phase === "live" ? compact : compact ? fastFrames < 150 : slowFrames >= 16)
+      : state.qualityMode === "流畅";
     if (low !== compact) {
       compact = low;
       fastFrames = slowFrames = 0;
     }
     begin(compact);
-    renderer.shadowMap.autoUpdate = !compact;
+    // Under sustained load skip at most one depth pass. The floor contact
+    // shadows, target overlay and both players still update on every frame.
+    shadowDeferred = !compact && state.qualityMode === '自动' && slowFrames >= 6 &&
+      state.phase === 'live' && !shadowDeferred && ms > 0 && ms < 34 && state.hitstop <= 0;
+    renderer.shadowMap.autoUpdate = !compact && !shadowDeferred;
+    // Compact hides the only shadow receiver. Omitting this light's shadow
+    // also skips the unused shader variant on software renderers. The clay
+    // contact patches and ball penumbra are separate, animated geometry.
+    if (software) sun.castShadow = !compact;
     // Compact mode keeps the batched contact shadows, skipping the extra
     // depth pass for both fully skinned athletes.
     if (compact) renderer.shadowMap.needsUpdate = false;
@@ -1313,7 +1433,7 @@ export function createCourt(
         scene.remove(twin);
         disposeScenes(twin);
       }
-      twin = athlete(state.hero);
+      twin = courtAthlete(state.hero);
       twin.traverse((o) => {
         if (o instanceof T.Mesh) o.castShadow = true;
       });
@@ -1399,6 +1519,9 @@ export function createCourt(
       sweeps[side](m.parts.Racket, shot, swingTime);
     }
     clay.finish();
+    const zone = state.court?.zone;
+    const readShadow = zone?.kind === "phantom" && state.phase === "live" &&
+      state.time >= zone.at && state.time < zone.until;
     strands.forEach((shadow, i) => {
       shadow.visible =
         (!state.ball.hidden || state.ball.age < 0.29) &&
@@ -1408,7 +1531,7 @@ export function createCourt(
             (i === 1 || (!!state.ball.dest && !state.ball.trimmed))));
       if (shadow.visible) {
         const height = Math.max(0, Math.min(1, state.ball.h / 4));
-        shadow.material.opacity = .74 - .41 * height;
+        shadow.material.opacity = (.74 - .41 * height) * (i && readShadow ? .15 : 1);
         shadow.scale.set(.37 + .25 * height, .27 + .16 * height, 1);
         shadow.position.set(
           i === 2 ? state.ball.third : i ? state.ball.ghost : state.ball.x,
@@ -1419,6 +1542,8 @@ export function createCourt(
     });
     matchFX();
     ribbons.forEach((fn) => fn());
+    // Quick start and private rooms can bypass the selection-screen warmup.
+    if (!queuedShaders && state.phase === 'ready') prepare(state.hero);
     for (const child of scene.children) {
       if (child.visible || !child.matrixWorldAutoUpdate) continue;
       child.matrixWorldAutoUpdate = false;
@@ -1426,6 +1551,7 @@ export function createCourt(
     }
     try {
       drawCourt(scene, camera);
+      warmPartner();
     } finally {
       // Ancestor queries made by the next pose must see the normal hierarchy,
       // including on the first frame a cached athlete returns to the court.
@@ -1437,6 +1563,9 @@ export function createCourt(
   // Keep the arena alive when the player changes a costume. Benched players
   // may be detached, and a projection or a frozen echo may own the old mesh.
   function resetPlayers() {
+    menuPrograms.length = 0;
+    readyDrawn = false;
+    partnerPrograms.length = 0;
     const stale = new Set<T.Object3D>(models.filter(Boolean));
     models.length = 0;
     if(podium){stale.add(podium);podium=undefined}
@@ -1460,9 +1589,12 @@ export function createCourt(
     disposeScenes(...stale);
   }
   function dispose() {
+    menuPrograms.length = 0;
+    partnerPrograms.length = 0;
     const extras: T.Object3D[] = bench.flatMap(
       (seat) => seat.pool?.filter(Boolean) ?? [],
     );
+    depthProbes.forEach(material => material.dispose());
     disposeScenes(scene, prize, ...extras);
   }
   return { render, project, celebrate, prepare, resetPlayers, dispose };

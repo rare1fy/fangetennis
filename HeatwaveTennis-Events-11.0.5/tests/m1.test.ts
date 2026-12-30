@@ -42,7 +42,7 @@ describe('Island save migration and star ownership', () => {
     expect(m.owned).toEqual(
       expect.arrayContaining(['skin-9', 'skin-7', 'skin-10', 'skin-11', 'skin-6', 'skin-8', 'frame-gold']),
     );
-    expect(m.stickers).toEqual([72, 73, 74, 75, 76]);
+    expect(m.stickers).toEqual([]);
     expect(m.balls).toBe(0);
     expect(unlockedPrize(m, 0)).toEqual([0, 5, 10]);
     expect(unlockedPrize(m, 6)).toEqual([5, 10]);
@@ -88,7 +88,7 @@ describe('Island save migration and star ownership', () => {
     expect(m.claimed).toEqual([1, ...Array(9).fill(0)]);
     expect(m.firstPick[0]).toBe(false);
     expect(m.owned).toEqual(['trail-star']);
-    expect(m.stickers).toEqual([48, 66]);
+    expect(m.stickers).toEqual([47, 48]);
     expect(m.wear).toEqual({ trail: 'trail-star' });
     expect([m.balls, m.streak, m.goldMiss]).toEqual([0, 0, 0]);
     expect(islandConfig(save, 2)).toBeUndefined();
@@ -103,12 +103,14 @@ describe('Island save migration and star ownership', () => {
     expect(settleM1(g, true)).toBe(false);
     g.stat.perfect = 2;
     g.stat.longest = 4;
+    g.court.opportunities = g.court.successes = 1;
     decide(g, 1);
     expect(g.m1Result).toMatchObject({ before: 0, earned: 6, after: 6, title: -1 });
     const h = load();
     expect(h.islands.m1.stars[2]).toBe(6);
     expect(islandConfig(h.islands, 3)).toBeUndefined();
     h.beginActivity('island', 2);
+    h.court.opportunities = 1;
     decide(h, 0);
     expect(h.m1Result).toMatchObject({ before: 6, earned: 1, after: 7 });
     expect(settleM1(h, true)).toBe(false);
@@ -137,8 +139,8 @@ describe('M1 one-time rewards', () => {
     }
     const h = load();
     expect(h.islands.m1.balls).toBe(10 * 30 + 4 * 60);
-    expect(h.islands.m1.stickers.sort((a, b) => a - b)).toEqual(Array.from({ length: 15 }, (_, i) => 66 + i));
-    expect(h.islands.m1.owned.sort()).toEqual(exclusiveGoods.map((item) => item.id).sort());
+    expect(h.islands.m1.tickets).toBe(10);
+    expect(h.islands.m1.owned.sort()).toEqual(exclusiveGoods.filter(q => !q.id.endsWith('-tide') && q.id !== 'frame-legend').map((item) => item.id).sort());
     expect(h.gear).toEqual(g.gear);
     expect(h.islands.m1.claimed).toEqual(Array(10).fill(63));
   });
@@ -162,7 +164,7 @@ describe('M1 one-time rewards', () => {
     decide(h, 0);
     expect(h.m1Result).toMatchObject({ boss: false, master: false });
     expect(h.claimPrize(0, 0, 2)).toBe(false);
-    expect(load().islands.m1.stickers).toEqual([72]);
+    expect(load().islands.m1.tickets).toBe(1);
   });
 
   it('reserves the grand title for the last missing gym on a legacy route', () => {
@@ -247,6 +249,7 @@ describe('M1 match objectives', () => {
       g.beginActivity('island', slot);
       g.stat.perfect = goals.find((v) => v.key === 'perfect')?.min ?? 0;
       g.stat.longest = goals.find((v) => v.key === 'longest')?.min ?? 0;
+      if (g.court) g.court.opportunities = g.court.successes = goals[2].min;
       decide(g, 1, goals.find((v) => v.key === 'score')?.min ?? 0);
       expect(g.m1Result?.after).toBe(6);
       g.home();

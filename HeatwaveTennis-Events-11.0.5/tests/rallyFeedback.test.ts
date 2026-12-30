@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { Match } from '../src/core/match';
 import { createEffects } from '../src/effects';
-import { approach, contactWake, energyCue } from '../src/effects/rallyFeedback';
+import { approach, energyCue } from '../src/effects/rallyFeedback';
 import { pointCard } from '../src/effects/presentation';
 import { designFrame } from '../src/ui/backdrop';
 
@@ -55,29 +55,7 @@ function paint(draw: (g: CanvasRenderingContext2D) => void) {
   return { fills, strokes, positions, vertices };
 }
 
-it('uses the release clock rather than replaying the contact during hitstop', () => {
-  const s = new Match();
-  s.play();
-  s.phase = 'live';
-  s.time = 5;
-  s.ball = { x: 0, z: 8, tx: 0, tz: 8, h: 1, to: 0, speed: 16, finisher: -1, element: -1 };
-  s.fire(0, 2, 0);
-  const wake = () => paint((g) => contactWake(s, g, -1.1, 57)).fills;
-  expect(wake()).toHaveLength(0);
-  s.ball.realAge = s.ball.stop + 0.11;
-  expect(wake()).toContain('#ffca18');
-  s.ball.force = 1;
-  expect(wake()).toContain('#58edff');
-  s.dive[0] = s.swings[0].t;
-  const full = wake();
-  expect(full).toContain('#28eaff');
-  s.qualityMode = '流畅';
-  expect(wake().length).toBeLessThan(full.length);
-  s.ball.realAge = s.ball.stop + 0.53;
-  expect(wake()).toHaveLength(0);
-});
-
-it('keeps a plain return legible past the initial flash in both production passes', () => {
+it('omits the cyan and gold wing effects on returns and serves', () => {
   const s = new Match();
   s.play();
   s.phase = 'live';
@@ -87,26 +65,28 @@ it('keeps a plain return legible past the initial flash in both production passe
   const draw = () =>
     paint((g) => createEffects(s, g, {}, (x, z, h = 0) => [450 + x * 52, 800 + z * 53 - h * 51, 51])(0, 0));
   s.ball.age = s.ball.realAge = 0.29;
-  expect(draw().fills).toContain('#58edff');
+  expect(draw().fills).not.toContain('#58edff');
+  s.ball.force = 3;
+  expect(draw().fills).not.toContain('#ffca18');
   s.motionOK = false;
   s.qualityMode = '流畅';
-  expect(draw().fills).toContain('#58edff');
+  expect(draw().fills).not.toContain('#58edff');
   expect(draw().strokes).not.toContain('#fffece');
   s.ball.force = 0;
   s.swings[0].serve = true;
-  expect(draw().fills).toContain('#58edff');
+  expect(draw().fills).not.toContain('#58edff');
   s.ball.age = s.ball.realAge = 0.42;
   expect(draw().fills).not.toContain('#58edff');
 });
 
-it('keeps reduced cues still and hides both the wake and the approach until a real lane is known', () => {
+it('keeps reduced cues still and hides the approach until a real lane is known', () => {
   const s = new Match();
   s.play();
   s.phase = 'live';
   s.ball = { x: 0, z: 3, h: 1, tx: 0, tz: 9, to: 0, duration: 0.64, force: 2, age: 0.11 };
   const draw = () =>
     paint((g) => {
-      contactWake(s, g, 1.1, 57);
+
       approach(s, g, 450, 1100, 60, false);
     });
   const first = draw();
@@ -145,7 +125,7 @@ it('keeps the approach cue off decoys and only confirms a real standing return',
   s.phase = 'live';
   s.ball = { x: 0, z: 3, h: 1, tx: 0, tz: 9, to: 0, duration: 0.8, age: 0.56, plant: 0.2 };
   const cue = () => paint((g) => approach(s, g, 450, 1100, 60, s.contactZone().ready));
-  expect(cue().fills.length).toBeGreaterThan(0);
+  expect(cue().fills).toHaveLength(0);
   s.x = 4;
   expect(cue().fills).toHaveLength(0);
   expect(cue().strokes).toContain('#ffdc3d');
@@ -160,7 +140,7 @@ it('keeps the approach cue off decoys and only confirms a real standing return',
   s.ball.age = 0.1;
   for (const mode of [true, false]) {
     s.motionOK = mode;
-    expect(cue().strokes).toContain('#c1ff49');
+    expect(cue().strokes).toHaveLength(0);
   }
 });
 

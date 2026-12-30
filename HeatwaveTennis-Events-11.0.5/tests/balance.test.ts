@@ -667,14 +667,13 @@ it('balance', () => {
       assert.equal(game.hitstop, 0);
       assert.equal(game.matchDelta(1 / hz), 1 / hz);
       const slow = elapsed - hold - game.ball.age;
-      if (power === 1) assert.ok(Math.abs(slow) < 0.0001);
-      if (power === 3) assert.ok(slow > 0.009 && slow < 0.04);
-      if (power === 4) assert.ok(hold === 0.38 && slow > 0.035 && slow < 0.09);
+      assert.ok(Math.abs(slow) < 0.0001);
+      if (power === 4) assert.equal(hold, 0.16);
       lengths.push(elapsed);
     }
     assert.ok(lengths[0] < lengths[1] && lengths[1] < lengths[2]);
   }
-  console.log('Strike hold, slow motion and recovery passed at 30/60/120 Hz');
+  console.log('Strike hold and real-time release passed at 30/60/120 Hz');
 
   for (game.hero = 0; game.hero < 6; game.hero++)
     for (const gradeTest of [0, 1, 2]) {
@@ -686,7 +685,7 @@ it('balance', () => {
       game.ball.h = 1;
       game.ball.loaded = true;
       game.fire(0, gradeTest, 0);
-      assert.equal(game.hitstop, gradeTest === 2 ? 0.052 : 0);
+      assert.equal(game.hitstop, gradeTest === 2 ? 0.026 : 0);
       if (gradeTest < 2) assert.equal(game.matchDelta(1 / 60), 1 / 60);
     }
 

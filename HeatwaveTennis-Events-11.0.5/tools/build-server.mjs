@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { jerseyAsset } from './jerseys.mjs';
+import { jerseyAsset, webAtlas } from './jerseys.mjs';
 import { previewCast } from './preview.mjs';
 
 const { values } = parseArgs({ options: { out: { type: 'string' } } });
@@ -36,7 +36,7 @@ const site = await viteBuild({
           return moduleFor(JSON.stringify(preview));
         }
         if (/\/src\/assets\/jerseys\/\d+\.png$/.test(path)) {
-          const { buffer, extension } = await jerseyAsset(path);
+          const { buffer, extension } = await jerseyAsset(path, true);
           return moduleFor(add(buffer, extension));
         }
         if (/\/src\/assets\/sounds\/(lobby|battle|climax)\.wav$/.test(path)) {
@@ -50,7 +50,9 @@ const site = await viteBuild({
           .toBuffer();
         if (path.endsWith('/splash.png'))
           return moduleFor('data:image/webp;base64,' + webp.toString('base64'));
-        return moduleFor(webp.length < bytes.length ? add(webp, 'webp') : add(bytes, 'png'));
+        if (webp.length < bytes.length) return moduleFor(add(webp, 'webp'));
+        const atlas = await webAtlas(bytes);
+        return moduleFor(add(atlas.buffer, atlas.extension));
       },
     },
   ],

@@ -74,6 +74,86 @@ function swatch(p: Paint, cx: number, y: number, light: number, w: number) {
   if (light === 2) p.circle(cx + w * 0.2, y - w * 0.22, w * 0.13, '#21377e');
   p.g.restore();
 }
+// A continuous hoop and open throat, in the same blue as the starter kit.
+// Render the strings under the rim so they never run through its highlights.
+function teamRacket(p: Paint) {
+  const g = p.g, navy = '#06163c', gold = '#ffb127';
+  g.rotate(.67);
+  g.lineCap = g.lineJoin = 'round';
+  const enamel = p.grad(-106, -170, 90, 70, '#28e8ff', '#007bff', '#103cac', '#198eff', '#052175');
+  const grip = p.grad(-21, 0, 21, 0, '#8da9d5', '#ffffff', '#e6f5ff', '#93abd8');
+  const metal = p.grad(-22, 0, 22, 0, '#da6214', '#fff192', gold, '#cd5117');
+  function stroke(color: string | CanvasGradient, width: number) {
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.stroke();
+  }
+  g.beginPath();
+  for (const d of [-1, 1]) {
+    g.moveTo(6 * d, 141);
+    g.bezierCurveTo(8 * d, 92, 52 * d, 79, 85 * d, 28);
+  }
+  stroke(navy, 24);
+  stroke(enamel, 14);
+  stroke('#69defd', 3);
+
+  // Braided string bed and the darker rear bevel on the lower right.
+  g.save();
+  g.beginPath();
+  g.ellipse(0, -58, 104, 128, 0, 0, Math.PI * 2);
+  g.fillStyle = '#06246547';
+  g.fill();
+  g.clip();
+  g.beginPath();
+  for (let j = -7; j <= 7; j++) {
+    g.moveTo(j * 15, -188);
+    g.lineTo(j * 15, 73);
+    g.moveTo(-104, j * 15 - 58);
+    g.lineTo(104, j * 15 - 58);
+  }
+  stroke('#05235899', 5);
+  stroke('#edfaff', 2.6);
+  g.restore();
+  const hoop = (dx: number, dy: number, from=0, to=Math.PI * 2) => {
+    g.beginPath();
+    g.ellipse(dx, -58 + dy, 104, 128, 0, from, to);
+  };
+  hoop(5, 4);
+  stroke(navy, 33);
+  hoop(0, 0);
+  stroke(navy, 32);
+  stroke(enamel, 23);
+  for (const [a, b] of [[-2.22,-.93], [.04,.72], [2.42,3.1]]) {
+    hoop(0, 0, a, b);
+    stroke('#0fd3fb', 21);
+    hoop(-3, -4, a + .04, b - .1);
+    stroke('#a1f8ff', 6);
+  }
+  for (const a of [-2.4, -.83, .81, 2.23]) {
+    hoop(0, 0, a, a + .11);
+    stroke(gold, 21);
+    hoop(-3, -4, a, a + .1);
+    stroke('#fff6b9', 5);
+  }
+  hoop(-5, -6, -3.05, -1.62);
+  stroke('#f0ffff', 4);
+  hoop(4, 5, .99, 2.06);
+  stroke('#10285f', 5);
+  // Gold ferrule, wrapped white overgrip and blue flared butt cap.
+  p.panel(-20, 119, 40, 31, 7, metal, navy, 6);
+  p.panel(-22, 137, 44, 97, 8, grip, navy, 7);
+  g.beginPath();
+  for (let y=144; y<225; y+=15) {
+    g.moveTo(-18, y + 10);
+    g.lineTo(18, y);
+  }
+  stroke('#5879af', 3.6);
+  g.translate(0, 2);
+  stroke('#ffffff', 1.5);
+  p.panel(-25, 222, 50, 19, 7, '#1c83f7', navy, 6);
+  p.panel(-18, 225, 26, 4, 2, '#84e8ff');
+}
+
 function preview(
   p: Paint,
   s: ScreenState,
@@ -98,38 +178,14 @@ function preview(
   g.rotate(-0.17 + 0.053 * Math.sin(t * 1.8) + impact * 0.22);
   if (racket) art(p, s, racket, 0, 0, 398);
   else if (s.gear.slots[s.hero][0] >= 0) rawGear(p, s.gear.slots[s.hero][0], 0, 0, 500);
-  else {
-    // Unskinned blue team racket.
-    g.rotate(0.67);
-    p.panel(-14, 86, 28, 152, 11, '#12388a', '#06143b', 6);
-    p.panel(-23, 145, 46, 107, 10, '#226ecb', '#041743', 6);
-    g.beginPath();
-    g.ellipse(0, -46, 104, 134, 0, 0, Math.PI * 2);
-    g.strokeStyle = '#08205b';
-    g.lineWidth = 36;
-    g.stroke();
-    g.strokeStyle = '#3eadff';
-    g.lineWidth = 23;
-    g.stroke();
-    g.clip();
-    g.lineWidth = 4;
-    g.strokeStyle = '#ecfaff';
-    g.beginPath();
-    for (let j = -6; j <= 6; j++) {
-      g.moveTo(j * 23, -190);
-      g.lineTo(j * 23, 91);
-      g.moveTo(-120, j * 23 - 46);
-      g.lineTo(120, j * 23 - 46);
-    }
-    g.stroke();
-  }
+  else teamRacket(p);
   g.restore();
   if (trail && swing > 0.03) {
     const path = Array.from({ length: 32 }, (_, i): [number, number] => {
       const u = i / 31;
       return [
-        x - (x - 300) * u,
-        y + (154 + 30 * Math.sin(t * 2)) * swing * u * u - 56 * Math.sin(Math.PI * u) * swing,
+        x - (x - 340) * u * swing,
+        y + (cy + 5 - y) * swing * u * (0.8 + 0.2 * u),
       ];
     });
     paintContrail(g, trail.id, path, 34 * swing, t, p.motion);
@@ -276,15 +332,14 @@ export class CourtLooks {
           423,
           'right',
         );
-      const double = visible.length > 4;
-      const size = double ? 126 : visible.length === 4 ? 154 : 196;
-      const gap = double || visible.length === 4 ? 191 : 244;
+      // A partial page uses exactly the same slots as a full page.
+      const size = 126, gap = 191;
       visible.forEach((look, i) => {
         const ix = page * pageSize + i,
           sel = ix === this.selected && !this.restored;
         const row = Math.floor(i / 4);
-        const x = 450 + ((i % 4) - (Math.min(4, visible.length - row * 4) - 1) / 2) * gap;
-        const cy = double ? 1045 + row * 192 : 1130;
+        const x = 450 + (i % 4 - 1.5) * gap;
+        const cy = 1045 + row * 192;
         const down = p.hit(x - gap / 2 + 3, cy - size / 2 - 5, gap - 6, size + 57, () =>
           this.pick(ix, p.now),
         );
@@ -301,7 +356,7 @@ export class CourtLooks {
           typeof look === 'string' ? look : look.name,
           x,
           y + size / 2 + 31,
-          double ? 28 : 32,
+          28,
           sel ? yellow : have ? white : aqua,
           gap - 14,
         );

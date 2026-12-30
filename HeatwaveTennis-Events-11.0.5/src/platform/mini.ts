@@ -38,6 +38,13 @@ export interface MiniHost extends Subscriptions {
   loadSubpackage(params: { name: string; success(): void; fail(error: { errMsg?: string }): void }): void;
   createWebAudioContext?(): AudioContext;
   base64ToArrayBuffer?(data: string): ArrayBuffer;
+  getFileSystemManager?(): {
+    readFile(params: {
+      filePath: string;
+      success(result: { data: ArrayBuffer }): void;
+      fail(error: { errMsg?: string }): void;
+    }): void;
+  };
 }
 
 declare const wx: MiniHost | undefined;

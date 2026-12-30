@@ -2,6 +2,28 @@ import * as T from "three";
 import { clamp } from "./motion";
 const V = T.Vector3;
 
+// The normal rally camera stays inside this box. Opening, point and other
+// cameras outside it automatically use the original, unfiltered triangles.
+const rallyView = new T.Box3(new V(-4, 18.5, 29), new V(4, 24.5, 39));
+
+function hiddenDeckFaces(positions: Float32Array, indices: Uint16Array) {
+  const skipped = new Uint8Array(indices.length / 3);
+  const a = new V(), b = new V(), c = new V(), n = new V();
+  const center = rallyView.getCenter(new V()), half = rallyView.getSize(new V()).multiplyScalar(.5);
+  for (let i = 0; i < indices.length; i += 3) {
+    a.fromArray(positions, 3 * indices[i]);
+    b.fromArray(positions, 3 * indices[i + 1]);
+    c.fromArray(positions, 3 * indices[i + 2]);
+    // If even the extreme camera along the face normal is behind this
+    // triangle, WebGL would cull it from every camera in the box.
+    n.crossVectors(b.sub(a), c.sub(a));
+    const farthest = n.dot(center) - n.dot(a) +
+      Math.abs(n.x) * half.x + Math.abs(n.y) * half.y + Math.abs(n.z) * half.z;
+    if (farthest < -.5 * n.length()) skipped[i / 3] = 1;
+  }
+  return skipped;
+}
+
 // One batched set of camera-facing quads. The lighthouse and rail lamps are
 // behind the players, depth-tested and never drawn over the playable surface.
 export function harborLights(scene: T.Scene) {
@@ -598,7 +620,8 @@ export function createArena(scene: T.Scene) {
   }
   // Preserve the original mesh, colours and roughness. Sails are double-sided
   // and the colour of the court strips still changes as a point heats up.
-  function batchScenery() {
+  function batchScenery(cull = false) {
+    const updates: ((camera: T.Camera) => void)[] = [];
     type Surface = T.MeshStandardMaterial | T.MeshBasicMaterial;
     type Piece = T.Mesh<T.BufferGeometry, Surface>;
     const chunks: {
@@ -644,9 +667,11 @@ export function createArena(scene: T.Scene) {
         ? new Float32Array(3 * vertices)
         : null;
       const index = new Uint16Array(indices);
+      const spans: { start: number; end: number; sphere: T.Sphere; visible: boolean }[] = [];
       let base = 0,
         at = 0;
       for (const m of meshes) {
+        const start = at;
         m.updateMatrix();
         normal.getNormalMatrix(m.matrix);
         const g = m.geometry,
@@ -666,6 +691,12 @@ export function createArena(scene: T.Scene) {
         if (g.index) for (const id of g.index.array) index[at++] = base + id;
         else
           for (let i = 0; i < attr.position.count; i++) index[at++] = base + i;
+        if (cull && material === solid) {
+          if (!g.boundingSphere) g.computeBoundingSphere();
+          const sphere = g.boundingSphere.clone().applyMatrix4(m.matrix);
+          sphere.radius += .01;
+          spans.push({ start, end: at, sphere, visible: true });
+        }
         base += attr.position.count;
       }
       const geometry = new T.BufferGeometry();
@@ -674,8 +705,50 @@ export function createArena(scene: T.Scene) {
       if (colors)
         geometry.setAttribute("color", new T.BufferAttribute(colors, 3));
       geometry.setIndex(new T.BufferAttribute(index, 1));
-      deck.add(new T.Mesh(geometry, material));
+      const chunk = new T.Mesh(geometry, material);
+      deck.add(chunk);
+      if (!spans.length) continue;
+      // Static props are baked into world coordinates. Keep their exact
+      // vertex data and draw order, updating only the visible index prefix.
+      const full = index.slice(), frustum = new T.Frustum(), view = new T.Matrix4();
+      const attribute = geometry.index.setUsage(T.DynamicDrawUsage);
+      const skipped = hiddenDeckFaces(positions, full);
+      const eye = new V();
+      let filtered = false;
+      updates.push(camera => {
+        frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+        const rally = !chunk.castShadow && material.side === T.FrontSide &&
+          camera instanceof T.PerspectiveCamera &&
+          rallyView.containsPoint(eye.setFromMatrixPosition(camera.matrixWorld));
+        let changed = rally !== filtered;
+        filtered = rally;
+        for (const span of spans) {
+          const visible = chunk.castShadow || frustum.intersectsSphere(span.sphere);
+          changed ||= visible !== span.visible;
+          span.visible = visible;
+        }
+        if (!changed) return;
+        let size = 0;
+        for (const span of spans) {
+          if (!span.visible) continue;
+          for (let i = span.start; i < span.end; i += 3) {
+            if (rally && skipped[i / 3]) continue;
+            index[size++] = full[i];
+            index[size++] = full[i + 1];
+            index[size++] = full[i + 2];
+          }
+        }
+        geometry.setDrawRange(0, size);
+        if (size) {
+          attribute.clearUpdateRanges();
+          attribute.addUpdateRange(0, size);
+          attribute.needsUpdate = true;
+        }
+      });
     }
+    if (updates.length) return (camera: T.Camera) => {
+      for (const update of updates) update(camera);
+    };
   }
   return {
     box,

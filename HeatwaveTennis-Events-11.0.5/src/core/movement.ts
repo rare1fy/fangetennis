@@ -1,10 +1,10 @@
 import type { Match } from './match';
 import { clamp, palette, footwork, wear, sets, coverage, role } from './data';
-import { gearFlight } from '../equipment/effects';
-import { flightRatio, easeFlight } from './flight';
+import { flightRatio, easeFlight, tapeHeight, bounceRatio } from './flight';
 import { tempo } from './tempo';
 import { cpuLevel } from './aim';
-import { slipTime } from './courtRules';
+import { slipTime, windPosition } from './courtRules';
+import { lavaPenalty, stepCourt, touchCourt } from './m2Court';
 
 // Shared across solo play, both server seats and the CPU. Scale voluntary
 // travel only, keeping stick response, shot clocks and knockback unchanged.
@@ -32,6 +32,17 @@ function paceScale(game: Match, who: number, id: number, dist: number) {
   const behind = game.score[1 - who] - game.score[who];
   const d = game.growth[who],
     elapsed = game.time - game.dive[who];
+  const effect = who ? null : game.court?.effect;
+  // A sprint shares the temporary pace budget with flow, phantom and gear.
+  // Do not compound it with a recovery dash, defensive slide or star return.
+  const sprint = (effect === 'boost' || effect === 'star') && !p.frozen &&
+    game.time >= d.dashBack && game.time >= d.recoverUntil && game.time >= d.precisionUntil &&
+    game.time >= d.starUntil && returnPace(game, who, id) === 1;
+  // In a short match the second star can land on match point. Match point
+  // already raises the baseline, so the pickup still needs to beat that pace.
+  const clutch = game.ace ? 1.2 : 1;
+  const sprintFloor = sprint ? (clutch * 1.12) / Math.max(1, game.islandGear?.move(game) ?? 1) : 1;
+  const arenaPace = !who && !k && p.arenaSprint ? 1.15 : !who && game.arena?.has(3) ? 1.06 : 1;
   return (
     (game.time < game.stagger[who] ? 0 : 1) *
     runScale *
@@ -43,14 +54,14 @@ function paceScale(game: Match, who: number, id: number, dist: number) {
     (1 - wear(id, game.turns) * (!who && game.eq10?.two === 6 ? 0.95 : 1)) *
     Math.min(
       1.35,
-      (game.time < d.phantomUntil ? (game.ignition() ? 1.15 : 1) : 1) *
+      Math.max(sprintFloor, arenaPace, (game.time < d.phantomUntil ? (game.ignition() ? 1.15 : 1) : 1) *
         (d.flow > 0 ? 1.15 : 1) *
         (game.hasGift(who, 2) ? 1.1 : 1) *
         (behind > 3 ? 1.1 : 1) *
-        (game.ace ? 1.2 : 1) *
+        clutch *
         (game.hot() ? 1.12 : 1) *
         (id === 1 && dist > 3 && age < 0.32 ? 1.35 : 1) *
-        (elapsed < 1.1 ? 1.18 : 1),
+        (elapsed < 1.1 ? 1.18 : 1)),
     ) *
     (game.time < d.precisionUntil && who !== k ? 1 + d.precisionGain : 1) *
     (p.frozen && who === k
@@ -59,7 +70,7 @@ function paceScale(game: Match, who: number, id: number, dist: number) {
     (game.ignition() ? 1.06 : 1) *
     (who !== k && game.time < d.starUntil ? 1.12 : 1) *
     (1 - 0.14 * fatigue) *
-    (1 - Math.max(game.time < d.burn ? d.slow : 0, d.scars || 0)) *
+    (1 - Math.max(game.time < d.burn ? d.slow : 0, d.scars || 0, effect === 'lava' ? lavaPenalty : 0)) *
     (who !== k && game.time < d.recoverUntil
       ? 1 + 0.15 * easeFlight((d.recoverUntil - game.time) / 0.15)
       : 1) *
@@ -90,6 +101,7 @@ function receiverReach(game: Match, side: number) {
   if (mods.includes(34) && p.skill >= 9) width += 0.2;
   if (id === 2 && p.element === 1) width += 0.2;
   const adjusted = !cpu || p.finisher < 0;
+  if (!side && game.arena?.has(2)) width *= 1.08;
   if (adjusted) width += [-0.02, -0.055, 0.155, 0.107, -0.055, 0.18][id];
   const bonus = adjusted ? coverage[id][p.element] || 0 : 0;
   const scale =
@@ -135,6 +147,54 @@ export function contactZone(game: Match, side: number, standing?: number) {
   return { x, z, halfWidth, halfDepth, planted, ready, reach, volleyReach: range?.volleyReach ?? reach };
 }
 
+// Evaluate the same path at the net and at the current flight progress.
+// This keeps edge rulings independent of the simulation step size.
+function airX(game: Match, r: number) {
+  const p = game.ball, k = p.to;
+  let x = p.sx + (p.tx - p.sx) * r;
+  // Give straight drives a single, shallow bow that unwinds into the real
+  // bounce. Cross-court drives bend more. Never stack on a scripted curve.
+  if (p.element < 0 && p.finisher < 0 && !p.combo && !p.drop && !p.lift &&
+      !p.blade && !p.gearArc && !p.s10 && !p.pass && game.eventId !== 3 && game.eventId !== 6) {
+    const width = p.tx - p.sx;
+    const bow = Math.sign(p.spin || width) * Math.min(0.95, Math.abs(width) * 0.164 + Math.abs(p.spin || 0) * 0.3);
+    x -= bow * 4 * r * (1 - r) * (1.24 - 0.48 * r);
+  }
+  if (p.element === 3 && !p.combo) {
+    // Distinguish a single bow from a hook without multiplying the number
+    // of turns as the rally gets longer. A changing frequency made the
+    // final third of the finisher swing back and forth at full speed.
+    const a = Math.PI * r;
+    const hook = p.finisher === 3 || p.skill === 32;
+    const depth = p.finisher === 3 ? 3.25 : hook ? 2.62 : p.skill === 15 ? 2.12 : 1.54;
+    const bend = hook ? 0.4 + 1.04 * Math.cos(a) : 1 + 0.24 * Math.cos(a);
+    const rally = p.finisher === 3 ? 0 : Math.min(0.4, 0.1 * Math.floor(game.turns / 4));
+    x -= Math.sign(p.tx || p.guess || 1) * (depth + rally) * Math.sin(a) * bend;
+  }
+  if (p.combo && (p.element === 3 || p.mix === 3)) {
+    // A single sweeping bow stays readable even in the crosswind event.
+    const arc = Math.sin(Math.PI * r),
+      dir = Math.sign(p.tx || p.guess);
+    const depth = p.united ? (game.tourAI && k && p.combo === '31' ? 2.67 : 3.32) : 2.79;
+    x -= dir * depth * arc * (0.92 + 0.32 * Math.cos(Math.PI * r));
+  }
+  if (p.finisher === 5 && p.mix !== 3) x -= Math.sign(p.tx) * 2.07 * Math.sin(Math.PI * r);
+  if (p.skill === 35) x += 0.58 * Math.sin(3 * r * Math.PI);
+  if (p.skill === 19) x += Math.sin(2 * Math.PI * r) * 1.08;
+  if (p.finisher !== 1) {
+    if (p.s10) x += 0.84 * Math.sin(2 * Math.PI * r);
+    if (game.eventId === 3 || game.eventId === 6) {
+      // The steady gust bows once. The vortex pulls back first, then whips across the net.
+      const vortex = game.eventId === 6;
+      const wind = vortex ? (p.wind10 || 0) : (game.round % 2 ? 2.2 : -2.2);
+      const weight = p.element === 3 || p.mix === 3 ? 0.44 : 1;
+      x = windPosition(x, r, weight * wind, vortex);
+    }
+  }
+  if (p.gearArc) x = clamp(x + p.gearArc * Math.sin(Math.PI * r), -7.65, 7.65);
+  return x;
+}
+
 export function advance(game: Match, dt: number, dx: number, dz: number) {
   if (game.phase === 'point') {
     if ((game.delay -= dt) <= 1e-10) {
@@ -166,6 +226,7 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
   }
   const beforeSkidX = game.ball.to ? game.ai : game.x;
   game.eventStep10(dt);
+  if (game.court) stepCourt(game, dt, dx, dz);
   let p = game.ball,
     k = p.to,
     oldX = k ? game.ai : game.x,
@@ -196,20 +257,14 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
     game.flash = { t: game.time, text: '冰步救援', perfect: true };
   }
   // The defensive ice effect moves the receiver, never the ball clock.
-  const prevX = p.x,
-    prevZ = p.z;
-  // Keep the player's footwork at normal pace. Give extra time to read a
-  // late lightning strike or decoy reveal without moving its landing spot.
-  let flightStep = dt;
-  if (game.slowPractice && !k && p.united && !p.bounced) {
-    const late = p.finisher === 1 || p.finisher === 4 || p.mix === 4 || p.mix === 5;
-    flightStep *= late && p.duration - p.age < 0.37 ? 0.25 : 0.5;
-  }
+  const prevZ = p.z;
+  // Slow drills use a single clock through the reveal and both bounces.
+  // The runner still moves at real speed.
+  const flightStep = game.slowPractice && !k && p.united ? dt * 0.5 : dt;
   let age = (p.age += flightStep),
     t = age / p.duration;
   let net = Math.abs(p.sz) / (Math.abs(p.sz) + Math.abs(p.tz));
   let r = flightRatio(p, t, net);
-  if (p.gearHold) r = gearFlight(p, r, net);
   if ((p.mix === 1 || p.element === 1) && p.finisher !== 1) {
     const cut = p.iceCut || clamp(net, 0.29, 0.67);
     if (t >= cut && !p.zap) {
@@ -219,6 +274,30 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
       game.callout(1 - k, p.iceCut ? '破冰突进' : p.mix === 1 ? '超加速' : '过网加速', '雷霆', 1);
       game.playCue('boost');
       game.burst(p.x, p.z, p.h, palette[1], 110);
+    }
+  }
+  // Test the real crossing, including any curve. Drive server physics and scene from the same hit.
+  if (
+    game.eventId === 8 &&
+    p.finisher < 0 &&
+    !p.bounced &&
+    !p.netChecked &&
+    prevZ * p.sz >= 0 &&
+    r >= net
+  ) {
+    p.netChecked = true;
+    const x = airX(game, net);
+    if (Math.abs(x) <= 3.5) {
+      // Blend simultaneous perks at activation. Never cap the incoming pace.
+      const gain = p.element === 1 || p.mix === 1 ? .15 : p.iceCut ? .2 : .36;
+      const overlap = (p.gearJet || 0) + (p.jet10 || 0) + (p.flashStep ? .18 : 0);
+      p.netJet = gain / (1 + 2 * overlap);
+      // Include the fraction of this tick already beyond the net, so the
+      // subsequent frame never has to make up missed acceleration.
+      r = flightRatio(p, t, net);
+      p.netX = x;
+      p.netAt = game.time;
+      if (!p.zap) game.playCue('boost');
     }
   }
   if (p.mix === 5) {
@@ -360,30 +439,10 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
     game.playCue('reveal', p.gearPhantom ? 4 : p.element);
   }
   p.z = p.sz + (p.tz - p.sz) * r;
-  p.x = p.sx + (p.tx - p.sx) * r;
-  if (p.element === 3 && !p.combo && r < 1) {
-    const level =
-      p.finisher === 3
-        ? 4
-        : Math.min(3.5, (p.skill === 32 ? 3 : p.skill === 15 ? 2 : 1) + Math.floor(game.turns / 4) * 0.18);
-    p.x -=
-      Math.sign(p.tx) * (0.98 + 0.72 * level) * Math.sin(Math.PI * r) * Math.cos((level - 1) * Math.PI * r);
-  }
-  if (r < 1 && p.combo && (p.element === 3 || p.mix === 3)) {
-    // A single sweeping bow stays readable even in the crosswind event.
-    const arc = Math.sin(Math.PI * r),
-      dir = Math.sign(p.tx || p.guess);
-    const depth = p.united ? (game.tourAI && k && p.combo === '31' ? 2.67 : 3.32) : 2.79;
-    p.x -= dir * depth * arc * (0.92 + 0.32 * Math.cos(Math.PI * r));
-  }
-  if (p.finisher === 5 && p.mix !== 3 && r < 1) p.x -= Math.sign(p.tx) * 2.07 * Math.sin(Math.PI * r);
-  if (p.skill === 35 && r < 1) p.x += 0.68 * Math.sin(3 * r * Math.PI);
-  if (p.skill === 19 && r < 1) p.x += Math.sin(2 * Math.PI * r) * 1.25;
+  p.x = r < 1 ? airX(game, r) : p.tx;
   if (p.bounced) {
     const kick =
       p.gearKick || p.mix === 1 || p.mix === 0 || p.element === 1 || p.element === 0 || game.eventId === 1;
-    // A burst starts immediately. Keep the delayed kick for elemental shots outside this event.
-    const travel = kick && game.eventId !== 1 ? q * (0.54 + 0.46 * q) : q;
     const span =
       game.tourAI && p.combo === '25' && p.united && !p.camping
         ? 1.5
@@ -402,7 +461,16 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
                 : kick
                   ? 4.85
                   : 3.55;
-    p.z = p.tz + Math.sign(p.tz) * Math.min(12.3 - Math.abs(p.tz), span) * travel;
+    const distance = Math.min(12.3 - Math.abs(p.tz), span);
+    // Carry part of the approach speed through the first bounce, then
+    // settle without moving either bounce or shortening the return window.
+    if (q === 0) p.bounceSpan = distance;
+    if (q === 0 && distance > 0 && !p.drop && p.finisher !== 1) {
+      const speed = Math.abs(p.tz - p.sz) / p.duration;
+      p.carry = clamp(0.62 * speed * p.airTime / distance - 1, 0, kick ? 0.75 : 0.62);
+    }
+    const travel = bounceRatio(q, p.carry);
+    p.z = p.tz + Math.sign(p.tz) * distance * travel;
     const bend =
       p.combo === '20' || p.mix === 3
         ? Math.sign(p.tx || 1) * 1.95 * q
@@ -424,19 +492,6 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
     p.x = clamp(p.tx + curl + (p.sliceX || 0) * easeFlight(q * 1.8), -7.65, 7.65);
   }
 
-  if (r < 1 && p.finisher !== 1) {
-    if (p.s10) p.x += 0.84 * Math.sin(2 * Math.PI * r);
-    if (game.eventId === 3 || game.eventId === 6) {
-      // The steady gust bows once. The vortex pulls back first, then whips across the net.
-      const a = Math.PI * r;
-      const wind = game.eventId === 3
-        ? (game.round % 2 ? 2.2 : -2.2)
-        : (p.wind10 || 0) * (0.82 - 1.32 * Math.cos(a));
-      const weight = p.element === 3 || p.mix === 3 ? 0.44 : 1;
-      p.x = clamp(p.x + weight * wind * Math.sin(a), -7.65, 7.65);
-    }
-  }
-  if (p.gearArc && !p.bounced) p.x = clamp(p.x + p.gearArc * Math.sin(Math.PI * r), -7.65, 7.65);
   if (p.gearBend && p.bounced) p.x = clamp(p.x + p.gearBend * q * (2 - q), -7.65, 7.65);
   if (p.split && p.finisher !== 1) {
     // Offset every fake from the already curved real path. It never changes at reveal.
@@ -498,17 +553,12 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
         q *
         (1 - q);
   if (p.drop && !p.combo) {
-    const cross = clamp(net, 0.12, 0.94);
-    p.h =
-      t < cross
-        ? 1.08 + (p.sh - 1.08) * (1 - easeFlight(t / cross)) + 1.55 * Math.sin((Math.PI * t) / cross) ** 2
-        : t < 1
-          ? 1.08 * (1 - ((t - cross) / (1 - cross)) ** 2)
-          : 1.55 * q * (1 - q);
-    if (t >= cross && !p.clip) {
+    p.h = tapeHeight(p, r, net);
+    if (!p.clip && prevZ * p.sz >= 0 && p.z * p.sz <= 0 && prevZ !== p.z) {
       p.clip = true;
-      game.callout(1 - k, '擦网急落', '寒冰', 2);
-      game.burst(p.x, 0, 1.08, palette[2], 91);
+      p.clipX = airX(game, net);
+      p.clipAt = game.time - dt * clamp(p.z / (p.z - prevZ), 0, 1);
+      game.burst(p.clipX, 0, 1.08, palette[2], 72);
       game.playCue('net');
     }
   }
@@ -539,7 +589,9 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
   if (game.eventId === 12 && r < 1 && p.finisher !== 1 && !p.drop) {
     // Anchor the updraft to the physical net, also for asymmetric baseline/volley paths.
     const arc = Math.max(0, Math.min(r / Math.max(net, 0.01), (1 - r) / Math.max(1 - net, 0.01)));
-    p.h += (p.lift || p.finisher >= 0 ? 1.35 : 2.45) * Math.sin(Math.PI * 0.5 * arc) ** 3;
+    // A short volley has less runway for the same vertical impulse.
+    const height = Math.min(p.lift || p.finisher >= 0 ? 1.35 : 2.45, .8 * Math.min(Math.abs(p.sz), Math.abs(p.tz)));
+    p.h += height * easeFlight(arc);
   }
   if (game.eventId === 2 && q > 0) p.h *= 1.41;
   if (p.blade && p.bounced) p.h *= p.volleyId === 2 ? 0.46 : 0.64;
@@ -559,25 +611,6 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
     game.burst(p.x, p.z, 0, '#92edff', 126);
   }
   if (p.camping && !p.bounced && p.finisher !== 1) p.h = Math.max(p.h, 4.25 * Math.sin(Math.PI * r));
-  // Test the real crossing, including any curve. Drive server physics and scene from the same hit.
-  if (
-    game.eventId === 8 &&
-    p.finisher < 0 &&
-    !p.bounced &&
-    !p.netChecked &&
-    prevZ * p.sz >= 0 &&
-    p.z * p.sz <= 0 &&
-    prevZ !== p.z
-  ) {
-    p.netChecked = true;
-    const x = prevX + (p.x - prevX) * (prevZ / (prevZ - p.z));
-    if (Math.abs(x) <= 3.5) {
-      p.netJet = p.element === 1 || p.mix === 1 ? 0.15 : p.iceCut ? 0.2 : 0.36;
-      p.netX = x;
-      p.netAt = game.time;
-      if (!p.zap) game.playCue('boost');
-    }
-  }
   game.trail.unshift([p.x, p.z, p.h, p.ghost, game.time, p.third, p.ghostZ]);
   game.trail.length = Math.min(game.trail.length, 96);
   function pace(who, id, dist) {
@@ -614,6 +647,7 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
     limitX,
   );
   game.z = clamp(game.z + dz * dt * v, 1.65, 11.4);
+  if (game.court?.zone) touchCourt(game);
   let runTo = 8.5;
   if (game.versus) {
     let v2 = playerSpeed * pace(1, game.rival, p.split ? Math.abs(game.ai) : Math.abs(p.tx - game.ai));
@@ -834,7 +868,15 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
   const gap = p.x - (k ? game.ai : game.x),
     dist = k ? -p.z - game.aiZ : p.z - game.z;
   const { base, reach, standing, counts, id, volley } = receiverReach(game, k);
-  const { planted } = contactZone(game, k, standing);
+  const { planted, halfDepth } = contactZone(game, k, standing);
+  // Island coaching needs the gap at the first bounce. By the second bounce
+  // the runner may have reached the old landing spot or even crossed it.
+  if (!k && p.touchAge === age && game.activity === 'island' && !game.net && !game.versus) {
+    const x = p.tx - beforeX, z = Math.abs(p.tz) - preZ;
+    if (Math.abs(x) > standing && Math.abs(x) >= Math.abs(z)) p.firstGap = x < 0 ? 'left' : 'right';
+    else if (Math.abs(z) > halfDepth) p.firstGap = z < 0 ? 'short' : 'deep';
+    else p.firstGap = 'near';
+  }
   if (
     p.frozen &&
     p.bounced &&
@@ -937,7 +979,7 @@ export function advance(game: Match, dt: number, dx: number, dz: number) {
     game.tries[k] = true;
     const chance = game.rescueChance(k, id) * (k && game.tourAI ? game.tourAI.rescue : 1);
     const success = Math.random() < chance;
-    const rescue = !success && !k && game.islandGear?.trySave(game, Math.abs(gap) - reach);
+    const rescue = !success && !k && (game.arena?.rescue() || game.islandGear?.trySave(game, Math.abs(gap) - reach));
     if (success || rescue) {
       game.rescue[k] = 0;
       game.dive[k] = game.time;

@@ -1,6 +1,8 @@
+export { gearFlight } from '../core/flight';
 import { assistSets } from '../core/tourAI';
+import { borrowedGear } from '../core/m4Offers';
 import { inWave } from '../core/courtRules';
-import { activeGear, gearStats, gearSets } from './gear';
+import { activeGear, attackingShoes, gearStats, gearSets, guardPercent, itemCharge, racketStyle } from './gear';
 import type { Match } from '../core/match';
 import { clamp, stats97 } from '../core/data';
 import type { Ball } from '../core/types';
@@ -13,7 +15,7 @@ export function islandKit(g: Match) {
         g.hero,
         g.islandTrial
           ? [0, 1, 2].map((j) => 60 + 3 * assistSets[Math.floor(g.activitySlot / 10)] + j)
-          : g.gear.slots[g.hero],
+          : borrowedGear(g),
       )
     : null;
 }
@@ -30,7 +32,14 @@ const colors = [
   '#ffe77e',
 ];
 const schools = [3, 4, 0, 1, 1, 2, 3, 4, 0, 5];
+type Trigger = { id: number; at: number; action: string; benefit: string };
 export class GearPlay {
+  readonly racket: number;
+  readonly band: number;
+  readonly shoes: number;
+  readonly triggers: Trigger[] = [];
+  private used = 0;
+  private returning = false;
   readonly two: number;
   readonly three: number;
   readonly stats: number[];
@@ -60,6 +69,9 @@ export class GearPlay {
 
   constructor(hero: number, slots: number[]) {
     const { two, three } = activeGear(slots);
+    this.racket = slots[0];
+    this.band = slots[1];
+    this.shoes = slots[2];
     this.two = two;
     this.three = three;
     this.stats = gearStats(hero, slots);
@@ -75,7 +87,7 @@ export class GearPlay {
       this.pace *
       (1 - this.fatigue * clamp((g.turns - 9) / 19, 0, 1)) *
       (this.two === 8 &&
-      g.score[1] - g.score[0] >= 2 &&
+      g.score[1] - g.score[0] >= Math.min(2, g.finishLine) &&
       !(g.eventId === 7 && inWave(g.time, g.x))
         ? 1.04
         : 1)
@@ -87,19 +99,61 @@ export class GearPlay {
   private updatePoint(g: Match) {
     if (this.round === g.round) return;
     this.round = g.round;
+    this.used = 0;
+    this.returning = false;
+    this.triggers.length = 0;
     this.streak = 0;
     this.ice = null;
-    if (this.three === 6 && !this.comeback && g.score[1] - g.score[0] >= 3) {
+    if (this.three === 6 && !this.comeback && g.score[1] - g.score[0] >= g.finishLine) {
       this.comeback = true;
       this.luckUntil = g.time + 5;
       this.cue(g, '随机球路');
     }
   }
+  private show(g: Match, id: number, action: string, benefit: string) {
+    this.used |= 1 << (id % 3);
+    this.triggers.push({ id, at: g.time, action, benefit });
+  }
+  private charge(g: Match, id: number, action: string) {
+    if (g.energy[0] >= 4) return;
+    g.energy[0] = Math.min(4, g.energy[0] + itemCharge(id));
+    this.show(g, id, action, g.energy[0] >= 4 ? '能量满' : '能量 +' + itemCharge(id));
+  }
+  private pieceStrike(g: Match, quality: number) {
+    const depth = g.z, wide = Math.abs(g.x) >= 2;
+    this.returning = this.shoes >= 0 && !(this.used & 4) && (attackingShoes(this.shoes) ? depth >= 6.4 : wide);
+    if (this.racket < 0 || (this.used & 1)) return;
+    const style = racketStyle(this.racket);
+    if (style === '底线' ? depth >= 7 : style === '网前' ? depth < 5.4 : style === '边路' ? wide : quality === 2)
+      this.charge(g, this.racket, style + '回击');
+  }
+  private pieceStep(g: Match) {
+    if (this.returning) {
+      const attack = attackingShoes(this.shoes);
+      if (!g.ball.to) this.returning = false;
+      else if (attack ? g.z < 5.4 : Math.abs(g.x) <= 1.6) {
+        this.returning = false;
+        this.charge(g, this.shoes, attack ? '上网' : '回中');
+      }
+    }
+    if (this.band < 0 || (this.used & 2)) return;
+    const c = g.court, d = g.growth[0];
+    const reduce = guardPercent(this.band);
+    // The hazard still counts as stepped on. Only shorten the remaining penalty.
+    if ((c?.effect === 'lava' || c?.effect === 'ice') && c.effectUntil > g.time)
+      c.effectUntil -= (c.effectUntil - g.time) * reduce / 100;
+    else if (d.burn > g.time && d.slow > 0)
+      d.burn -= (d.burn - g.time) * reduce / 100;
+    else return;
+    const action = c?.effect === 'lava' ? '熔岩减速' : c?.effect === 'ice' ? '冰面滑行' : '火球减速';
+    this.show(g, this.band, action, '时长 −' + reduce + '%');
+  }
   // Trigger once on an ordinary return. Never replace a finisher or fusion.
   strike(g: Match, quality: number, incoming: Ball) {
-    if (this.two < 0) return;
     this.updatePoint(g);
     const p = g.ball;
+    if (g.phase === 'live' && p.finisher < 0 && !p.combo) this.pieceStrike(g, quality);
+    if (this.two < 0) return;
     this.returned++;
     if (this.two === 3 && !this.magnet && this.returned % 4 === 0) {
       this.magnet = true;
@@ -178,7 +232,7 @@ export class GearPlay {
       p.gearLow = true;
       p.gearIce = this.three === 5;
     } else if (kind === 7) {
-      p.gearHold = full && this.two === 7 ? 0.18 : 0.075;
+      p.gearJet = full && this.two === 7 ? 0.38 : 0.22;
     } else if (kind === 11) {
       p.jet10 = Math.max(p.jet10 || 0, 0.18);
     } else if (kind === 12) {
@@ -192,7 +246,7 @@ export class GearPlay {
         1: '幻影',
         2: '弹地加速',
         5: '冰霜',
-        7: '悬停',
+        7: '引力加速',
         10: '高弹',
         11: '过网加速',
         12: '反向落点',
@@ -206,8 +260,9 @@ export class GearPlay {
     if (p.gearKind != null) g.burst(p.tx, p.tz, 0.02, p.tint, 78);
   }
   step(g: Match, dx: number, v: number) {
-    if (this.two < 0) return;
     this.updatePoint(g);
+    if (g.phase === 'live') this.pieceStep(g);
+    if (this.two < 0) return;
     const p = g.ball;
     if (this.ice && g.time >= this.ice.until) this.ice = null;
     if (this.ice && g.time >= this.ice.spark) {
@@ -257,12 +312,4 @@ export class GearPlay {
     }
     return '';
   }
-}
-export function gearFlight(p: Ball, r: number, net: number) {
-  if (!p.gearHold || r >= 1) return r;
-  const pivot = clamp(net, 0.24, 0.7);
-  if (r <= pivot) return r;
-  const pause = Math.min(p.gearHold / p.duration, 0.37 * (1 - pivot));
-  const t = clamp((r - pivot - pause) / (1 - pivot - pause), 0, 1);
-  return pivot + (1 - pivot) * t;
 }

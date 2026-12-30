@@ -132,7 +132,7 @@ export interface Ball {
   speed?: number;
   age?: number;
   realAge?: number;
-  slowSpan?: number;
+  arenaSprint?: boolean;
   cutIn?: boolean;
   duration?: number;
   stop?: number;
@@ -142,6 +142,12 @@ export interface Ball {
   skill?: number;
   combo?: string;
   bounced?: boolean;
+  clip?: boolean;
+  clipX?: number;
+  clipAt?: number;
+  bounceSpan?: number;
+  carry?: number;
+  firstGap?: 'left' | 'right' | 'short' | 'deep' | 'near';
   split?: boolean;
   hidden?: boolean;
   dest?: number[];

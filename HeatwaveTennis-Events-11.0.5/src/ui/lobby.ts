@@ -1,50 +1,54 @@
+import { nextVisit, tourTarget, honorTier, titles, canField } from '../core/m3Career';
 import type { PresentPlayer } from '../present/showcase';
 
-import { navIcon,playerFace } from './profileArt';
+import { waitingPrize } from '../core/passport';
+import { navIcon } from './profileArt';
 import { gearStats } from '../equipment/gear';
+import { borrowedGear } from '../core/m4Offers';
 import {gearCell} from '../equipment/showcase';
-import {frameArt,icon,ui} from './m1Style';
-import { meteor } from './m1Shop';
-import { exclusiveGoods } from '../core/m1Cosmetics';
-import {prizeFor,starCount,unlockedPrize} from '../core/m1';
-import {gymTitle} from '../core/islandTour';
+import {coconut,accountPortrait,icon,ui,medal} from './m1Style';
+import {starCount,tourStars,unlockedPrize} from '../core/m1';
+import {chestBadge,gymTitle} from '../core/islandTour';
 
-export function goalGym(s:ScreenState){
- const {cleared,m1}=s.islands;
- const pending=cleared.findIndex((_,g)=>unlockedPrize(m1,g).length>0);
- if(pending>=0)return pending;
+function routeGym({cleared,m1}:ScreenState['islands']){
  const next=cleared.findIndex(v=>v<10);
  if(next>=0)return next;
  const fill=cleared.findIndex((_,g)=>starCount(m1,g)<30);
  return fill<0?9:fill;
 }
-function objective(p:Paint,s:ScreenState,open:(page:Page)=>void,openCollection:()=>void){
- const {cleared,m1,boxes,pending}=s.islands,gym=goalGym(s),count=starCount(m1,gym),ready=unlockedPrize(m1,gym);
- const step=ready[0]??Math.min(30,Math.floor(count/5+1)*5),gift=prizeFor(gym,step);
- const full=(boxes.length===4||pending)&&!ready.length,done=!ready.length&&count===30&&cleared.every(n=>n===10);
- const press=p.hit(28,1140,844,229,()=>full?open('boxes'):done?openCollection():open('rewards'));
- const y=1144+(press?6:0);
- p.box(28,y,844,220,'#154685','#092958',32);
- icon(p,'trophy',gym<6?gym:gym+6,117,y+49,88);
- p.ink(gymTitle(gym),205,y+48,ui.section,white,236,'left');
- p.text(cleared[gym]+'/10',517,y+48,ui.body,'#bde4ff',113);
- p.rect(599,y+23,3,48,'#507fc1');
- icon(p,'sys',1,660,y+47,59);
- p.ink(count+'/30',762,y+48,ui.body,white,138);
- p.rect(68,y+97,764,3,p.grad(68,0,832,0,'#78d7ff00','#78d7ffb0','#78d7ff00'));
- if(press) p.veil(40,y+104,820,91);
- const path=full?'宝箱栏已满':done?'巡回赛已满星':ready.length?'可以领取':'再得 '+(step-count)+' 星领';
- p.ink(path,300,y+151,ui.body,white,301);
- const cx=492;
- let label=gift.label;
- if(full||done)icon(p,'sys',full?12:5,cx,y+149,82);
- else if(gift.id?.startsWith('bonus-')){
-   meteor(p,gift.id,cx,y+149,84,true);
-   label=exclusiveGoods.find(item=>item.id===gift.id)?.name??label;
- }else if(gift.kind==='gear')icon(p,'sys',6,cx,y+149,84);
- else icon(p,gift.kind,gift.index,cx,y+149,84);
- p.ink(full?'去开箱':done?'查看收藏':label,664,y+151,ui.body,'#fff287',239);
- p.ink('›',811,y+146,ui.section,white);
+// Old rewards stay reachable even when the player has moved on to a later gym.
+function goalGym(s:ScreenState, active:number){
+ const {cleared,m1}=s.islands;
+ const pending=cleared.findIndex((_,g)=>unlockedPrize(m1,g).length>0);
+ return pending>=0 ? pending : active;
+}
+function objective(p:Paint,s:ScreenState,open:(page:Page,gym?:number)=>void,openCollection:()=>void){
+ const {cleared,m1,boxes,pending}=s.islands, gym=routeGym(s.islands), count=starCount(m1,gym);
+ const source=goalGym(s,gym), ready=unlockedPrize(m1,source);
+ const full=(boxes.length===4||!!pending)&&!ready.length;
+ const done=count===30&&cleared.every(n=>n===10)&&!ready.length;
+ // Keep the current island on the left when the shortcut targets another reward.
+ const split=source!==gym || full || done;
+ const y=1261, cy=y+48;
+ const left=split && p.hit(28,y,577,110,()=>open('rewards',gym));
+ const press=p.hit(split?605:28,y,split?267:844,110,()=>full?open('boxes'):done?openCollection():open('rewards',source));
+ p.box(28,y,844,100,'#154685','#092958',30);
+ if(left)p.veil(40,y+6,557,84);
+ if(press)p.veil(split?610:40,y+6,split?250:820,84);
+ icon(p,'trophy',gym<6?gym:gym+6,85,cy,68);
+ p.ink(gymTitle(gym).replace(' · 精英','精英'),132,cy,gym>=6?34:39,white,175,'left');
+ p.text(cleared[gym]+'/10',372,cy,ui.body,'#bde4ff',100);
+ icon(p,'sys',1,458,cy,45);
+ p.ink(count+'/30',536,cy,ui.body,white,103);
+ p.rect(604,cy-24,3,48,'#507fc1');
+ const action=full ? (pending ? '待领旧宝箱' : '宝箱栏已满')
+   : done ? '查看收藏'
+   : !ready.length ? '差 '+(5-count%5)+' 星'
+   : source===gym ? '可以领取' : (source<6 ? gymTitle(source) : '第'+(source+1)+'馆')+'可领';
+ const gift=!full&&!done&&!ready.length;
+ if(gift)icon(p,'sys',6,656,cy,57);
+ p.ink(action,gift?752:712,cy,ui.body,yellow,gift?121:181);
+ p.ink('›',831,cy-3,ui.section,white);
 }
 import { Paint, white, yellow } from './paint';
 import { mark, fields } from './bookArt';
@@ -66,15 +70,15 @@ export function shine(p: Paint, x: number, y: number, r: number) {
     white,
   );
 }
-function ball(p: Paint, t: number) {
+function ball(p: Paint, t: number, courtFloor: number) {
   const g = p.g,
     u = p.motion ? (t / 1330) % 1 : 0.29,
     h = 4 * u * (1 - u),
     x = 790 + 6 * Math.sin(u * 6.28),
-    y = 948 - 123 * h;
+    y = courtFloor - 38 - 123 * h;
   g.save();
   g.beginPath();
-  g.ellipse(790, 986, 49 - 16 * h, 9 - 4 * h, 0, 0, Math.PI * 2);
+  g.ellipse(790, courtFloor, 49 - 16 * h, 9 - 4 * h, 0, 0, Math.PI * 2);
   p.finish('#082c73a3');
   g.translate(x, y);
   g.scale(1 + 0.14 * Math.max(0, 1 - h * 4), Math.min(1, 0.78 + 2 * h));
@@ -103,7 +107,7 @@ export function drawLobby(
   p: Paint,
   s: ScreenState,
   act: Command,
-  open: (page: Page) => void,
+  open: (page: Page, gym?: number) => void,
   slide: number,
   present?: PresentPlayer,
   picker = 0,
@@ -134,19 +138,25 @@ export function drawLobby(
     const push = tap && p.hit(x, y, dw, dh, tap) ? 6 : 0;
     if (atlas) g.drawImage(atlas, sx, sy, w, h, x, y + push, dw, dh - push);
   }
-  // Project the same animated portrait along a straight path into the court.
+  const destination = tourTarget(s.islands.cleared);
+  const champion = s.islands.cleared.every(n=>n===10);
+  // Project one retreat along the court. The feet move toward the net
+  // while the height and contact shadow shrink with the same depth.
+  const courtFloor = 1098 + .64 * p.edge;
+  const homeHeight = destination || champion ? 700 : 738;
   const travel = easeAt(picker, 0, 1);
-  const depth = 1 / (1 + 0.25 * travel);
-  const progress = 1.25 * travel * depth;
+  const depth = 1 / (1 + (homeHeight / 560 - 1) * travel);
+  const progress = travel * depth * homeHeight / 560;
   const cx = 450 + ((i === 5 ? 240 : 228) - 450) * progress + slide * (660 - 612 * progress);
-  const feet = 997 + p.edge * 0.35 - (1 - depth) * 235;
-  const playerHeight = 714 * depth;
+  const ground = courtFloor + (1028 + .35 * p.edge - courtFloor) * progress;
+  const playerHeight = homeHeight * depth;
+  const feet = ground + playerHeight * .028;
   g.beginPath();
-  g.ellipse(cx, feet - 29 * depth, 251 * depth, 37 * depth * depth, 0, 0, Math.PI * 2);
+  g.ellipse(cx, ground, playerHeight * .35, 34 * depth * depth, 0, 0, Math.PI * 2);
   p.finish('#06317865');
   const sheet = p.art[i < 3 ? 'teamSun' : 'teamSea'];
   if (sheet && p.motion && present) {
-    present(i, 'Portrait', t, cx - 450, feet - 1142, sheet, playerHeight);
+    present(i, 'Portrait', t, cx - 450, feet - 1142, sheet, playerHeight, undefined, p.motion ? honorTier(s.circuit.xp[i]) : 0);
   } else if (!p.athlete(i, cx, feet, playerHeight)) p.avatar(i, cx - 300, feet - 600, 600);
   if (picker > 0.22) {
     selectPlayer(p, s, act, open, back, details, toggle, picker);
@@ -155,10 +165,10 @@ export function drawLobby(
   if (picker >= 0.5) return;
   const pickTargets = p.targets.length;
   const fade = 1 - easeAt(picker, 0, 0.42);
-  p.hit(170, 323, 560, 676, () => open('pick'), true);
+  p.hit(170, 323, 560, courtFloor - 305, () => open('pick'), true);
   g.save();
   g.globalAlpha = fade;
-  ball(p, t);
+  ball(p, t, courtFloor);
   p.shiftY(-p.edge - 110 * (1 - fade) - 28 * p.entry(),()=>{
   // Exclude the neighbouring sprite's five-pixel tip at the left edge.
   slice(289, 122, 390, 203, 282, 110, 357, 180);
@@ -166,16 +176,22 @@ export function drawLobby(
   g.save();
   if (pressed) g.translate(0, 5);
   p.panel(21, 20, 338, 134, 29, p.grad(21, 20, 345, 152, '#194171', '#061636'), '#051333', 7);
-  playerFace(p,s.identity.avatar,26,25,123);
-  frameArt(p,s.islands.m1.wear.frame,87,86,120,true);
+  accountPortrait(p,s.identity.avatar,s.islands.m1.wear.frame,87,86,122);
   p.ink(s.identity.name, 251, 64, 38, white, 181);
   mark(p, 1, 189, 115, 49);
   p.ink(s.rank10(), 271, 114, 42, white, 134);
   g.restore();
   slice(798, 38, 130, 126, 762, 24, 120, 118, () => open('settings'));
+  if((s.islands.passport.claimed & 127) !== 127){
+    const down=p.hit(718,152,172,125,()=>open('week'));
+    const y=down?213:208;
+    icon(p,'sys',6,809,y-10,88);
+    p.ink('七日礼',809,y+42,33,white,147);
+    if(waitingPrize(s.islands,'week'))p.circle(857,y-39,16,'#f32f44',white,4);
+  }
   });
   g.restore();
-  function side(key:Parameters<typeof navIcon>[1],label:string,x:number,y:number) {
+  function side(key:Parameters<typeof navIcon>[1] | 'album',label:string,x:number,y:number) {
     g.save();
     const away = easeAt(picker, (y - 312) * 0.00022, 0.4 + (y - 312) * 0.00022);
     g.globalAlpha = 1 - away;
@@ -189,26 +205,51 @@ export function drawLobby(
     p.panel(-70, -68 + (down ? 2 : 7), 140, 137, 37, '#b2cbed');
     p.panel(-70, -68, 140, 137, 37, p.grad(0, -68, 0, 69, '#ffffff', '#ffffff', '#f0f5ff'));
     g.restore();
-    navIcon(p,key,x+70,y+47,key==='collection'||key==='rank'?105:93);
-    if(key==='boxes'&&s.islands.boxes.length){
-      p.circle(x+123,y+7,22,'#f32f44',white,4);
-      p.text(s.islands.boxes.length,x+123,y+6,30,white);
+    y += 6;
+    if(key==='album') {
+      p.image('albumNav',x+22,y-1,96,96);
+      if(nextVisit(s)>=0) {
+        p.panel(x+49,y-11,98,42,19,p.grad(0,y-11,0,y+30,'#fff498','#ffbc26'),'#062257',4);
+        p.text('可回访',x+98,y+9,27,'#092153',88,'center',950);
+      }
     }
-    p.text(label, x + 70, y + 109, label.length>2?29:37, '#051533', 129, 'center', 950, undefined, true);
+    else navIcon(p,key,x+70,y+47,key==='collection'||key==='rank'?105:93);
+    if(key==='boxes'&&(s.islands.boxes.length||s.islands.pending)){
+      const {count} = chestBadge(s.islands);
+      p.circle(x+123,y+7,22,'#f32f44',white,4);
+      p.text(count,x+123,y+6,30,white);
+    }
+    p.text(label, x + 70, y + 109, 36, '#051533', 129, 'center', 950, undefined, true);
     g.restore();
   }
   p.shiftY(-p.edge*.52,()=>{
     side('rank','排行',19,286);
     side('collection','球场',19,452);
     side('shop','商店',19,618);
-    side('practice','单打·练习',741,286);
+    side('practice','练习',741,286);
     side('boxes','宝箱',741,452);
+    side('album','收藏册',741,618);
   });
-  p.shiftY(p.edge + 204 * (1 - fade) + 39 * p.entry(48),()=>{
+  p.shiftY(p.edge + 204 * (1 - fade) + 21 * p.entry(48),()=>{
   g.save();
   g.globalAlpha = fade;
-  p.button(98, 1001, 343, 107, '换人', () => open('pick'), 'blue', ui.button, 54);
-  p.button(459, 1001, 343, 107, '贴纸', () => open('stickers'), 'blue', ui.button, 101);
+  if(destination || champion) {
+    const y=304-p.edge*1.55;
+    p.rect(160,y,580,74,p.grad(160,0,740,0,'#07184400','#071844ea','#071844f5','#071844ea','#07184400'));
+  }
+  if(destination){
+    const y=304-p.edge*1.55, {gym,left,name}=destination;
+    icon(p,'trophy',gym<6?gym:gym+6,268,y+36,70);
+    p.ink('再过 '+left+' 关 · '+name,488,y+36,35,yellow,343);
+    p.hit(211,y-24,479,104,()=>act('road',gym));
+  } else if(champion) {
+    const y=304-p.edge*1.55, left=300-tourStars(s.islands.m1);
+    coconut(p,left===0,264,y+36,74);
+    p.ink(left?'再集 '+left+' 星 · 黄金椰子':'满星纪念 · 黄金椰子',491,y+36,35,yellow,362);
+    p.hit(205,y-24,490,104,()=>act('cups'));
+  }
+  p.button(98, 1141, 343, 100, '换人', () => open('pick'), 'blue', ui.button, 54);
+  p.button(459, 1141, 343, 100, '贴纸', () => open('stickers'), 'blue', ui.button, 101);
   objective(p,s,open,openCollection);
   p.button(28, 1398, 312, 151, '联机对战', () => act('lan'), 'aqua', ui.button, 55);
   p.button(358, 1398, 514, 151, '开始挑战', () => open('islands'), 'gold', ui.title, 100);
@@ -252,7 +293,9 @@ function selectPlayer(
 ) {
   const g = p.g,
     i = s.hero,
-    values = gearStats(i, s.gear.slots[i]),
+    loan = s.islands.offers.loan?.hero === i ? s.islands.offers.loan : null,
+    slots = borrowedGear(s),
+    values = gearStats(i, slots),
     labels = ['力量', '敏捷', '智力', '耐力', '技巧'];
 
   const title = easeAt(picker, 0.22, 0.79),
@@ -324,7 +367,7 @@ function selectPlayer(
     p.box(461, top, 414, height, '#174990', '#031539', 31);
     p.panel(469, top + 8, 398, 94, 23, p.grad(469, top, 867, top + 102, '#0965d1', '#083688'));
     p.rect(473, top + 100, 389, 3, '#458de4');
-    p.ink(details ? '收起属性  −' : '五维属性  ＋', 668, top + 51, 46, white, 358);
+    p.ink(details ? '收起属性  −' : loan ? '道馆属性  ＋' : '五维属性  ＋', 668, top + 51, 46, white, 358);
     p.hit(461, top, 414, height, toggle);
     values.forEach((n, j) => {
       const y = top + 145 + j * gap;
@@ -365,12 +408,28 @@ function selectPlayer(
       const cx = 666 + (part - 1) * 148,
         cy = 1010 + p.edge * 0.25;
       const down = p.hit(cx - 72, cy - 76, 144, 152, () => open(('gear' + part) as Page));
-      const id = s.gear.slots[i][part];
-      gearCell(p, id, cx, cy + (down ? 4 : 0));
+      const id = slots[part];
+      gearCell(p, id, cx, cy + (down ? 4 : 0), false);
+      if (loan?.id === id) {
+        p.panel(cx - 65, cy + 31, 130, 38, 12, '#154083', '#8ff7ff', 3);
+        p.ink('试用' + loan.left + '场', cx, cy + 50, 27, yellow, 119);
+      }
       if (id < 0) p.ink(['球拍', '护腕', '球鞋'][part], cx, cy + 37, 28, '#bbdcff', 100);
     }
   });
   g.restore();
+  // The medal belongs to the left portrait; never slide it through the face
+  // with the attributes panel on the opposite side.
+  if (picker > .65) {
+    g.save();
+    g.globalAlpha = easeAt(picker,.65,.94);
+    const grade = honorTier(s.circuit.xp[i]);
+    const badgeY = 414 - p.edge * .54;
+    p.hit(8,badgeY-55,144,154,()=>open('album'));
+    medal(p,grade,80,badgeY,102);
+    p.ink(titles[grade],80,badgeY+68,30,white,136);
+    g.restore();
+  }
   if (roster <= 0) return;
   g.save();
   g.globalAlpha = roster;
@@ -403,6 +462,10 @@ function selectPlayer(
         p.panel(x, y, 100, 155, 22, '#0a1c48', on ? '#ffec28' : '#030a1d', on ? 9 : 5);
         p.portrait(j, x + 3, y + 3, 94, fields[j]);
         p.ink(s.names[j], x + 50, y + 125, 32, white, 96);
+        if (!canField(s, j)) {
+          p.panel(x+3,y+3,94,94,19,'#05153e91');
+          icon(p,'sys',8,x+50,y+56,67);
+        }
         if (on) {
           p.panel(x + 63, y + 3, 41, 41, 11, '#a2ed1f', '#000a26', 4);
           p.ink('✓', x + 84, y + 23, 35);

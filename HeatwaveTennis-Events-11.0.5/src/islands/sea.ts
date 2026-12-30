@@ -1,46 +1,77 @@
 import * as T from 'three';
 import { Parts, tau } from './model';
 import { shore } from './coast';
+
+// One static tile, shared by every spatial scale. Sampling independent channels
+// in different directions keeps nearby crests from repeating in straight rows.
+function seaNoise() {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  let seed = 167837;
+  for (let i = 0; i < data.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    data[i] = seed >>> 24;
+  }
+  const tile = new T.DataTexture(data, size, size);
+  tile.minFilter = tile.magFilter = T.LinearFilter;
+  tile.wrapS = tile.wrapT = T.RepeatWrapping;
+  tile.needsUpdate = true;
+  return tile;
+}
+
 export function ocean() {
+  const noise = seaNoise();
   const mat = new T.ShaderMaterial({
-    uniforms: { t: { value: 0 }, stage: { value: 0 }, scroll: { value: 0 } },
+    uniforms: { t: { value: 0 }, stage: { value: 0 }, scroll: { value: 0 }, noiseTile: { value: noise } },
     vertexShader: `varying vec3 pos;void main(){
       pos=(modelMatrix*vec4(position,1.)).xyz;
       gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);
     }`,
     fragmentShader: `
-      uniform float t,stage,scroll;
+      uniform float t, stage, scroll;
+      uniform sampler2D noiseTile;
       varying vec3 pos;
-      void main(){
-        vec2 p=pos.xz*.01;
-        float y=clamp((pos.z*.585+scroll)/1600.,0.,1.);
-        vec3 a=mix(vec3(.04,.525,.913),vec3(.025,.46,.89),stage);
-        vec3 b=vec3(.025,.903,.85);
-        float wave=sin(p.x*.85+p.y*.58+t*.41)*cos(p.y*.4-t*.31);
-        float onshore=sin(p.x*1.3-p.y*.42+t*.48+wave);
-        float swash=sin(4.*p.y+.8*p.x+wave*2.+t*.56);
-        vec3 c=mix(a,b,clamp(y*.78+.16+.14*wave+.087*onshore,.0,1.));
-        float foam=sin(13.*p.y+1.6*p.x+swash*1.3+wave*3.+t*.52);
-        float light=cos(3.2*p.x+wave*1.8+t*.45)*sin(4.1*p.y-t*.35);
-        c+=vec3(.06,.12,.13)*smoothstep(.85,.98,foam)*smoothstep(.21,.85,light);
-        c+=.052*smoothstep(.984,1.,swash)*smoothstep(.24,.9,wave);
-        c+=vec3(.019,.041,.038)*wave*light;
-        float glint=cos(42.*p.y+7.4*p.x+swash*2.3+t*2.)*cos(7.*p.x+wave*3.+t*.91);
-        c+=vec3(.54,.61,.55)*smoothstep(.85,.99,glint)*smoothstep(.38,.83,light);
-        float caustic=sin(4.*p.x+wave*3.+swash*.44+t*.5)+sin(5.*p.y+onshore*2.2-t*.37)+.48*light;
-        c+=vec3(.03,.079,.056)*(1.-smoothstep(.001,.18,abs(caustic)))*smoothstep(.29,.74,wave);
-        gl_FragColor=vec4(c,1.);
+      vec4 field(vec2 uv) {
+        return texture2D(noiseTile, uv / 64.);
+      }
+      void main() {
+        // Water follows the map as the camera scrolls. Depth changes gradually.
+        vec2 p=pos.xz * vec2(1.,.585);
+        float y=clamp((p.y+scroll)/1600.,0.,1.);
+        vec4 swell=field(p * vec2(.004,.007) + vec2(.024,-.023)*t);
+        vec2 drift=p + (swell.rg-.5)*vec2(62.,29.);
+        vec4 chop=field(drift * vec2(.012,.042) + vec2(-.13,.27)*t);
+        float depth=smoothstep(.04,.89,.18+.56*y+.31*(swell.b-.5)+.15*(swell.a-.5));
+        vec3 sea=mix(vec3(.035,.49-.035*stage,.885),vec3(.03,.87,.829),depth);
+        sea+=vec3(.041,.057,.043)*(chop.a-.46);
+        vec2 wind=drift+vec2(32.,6.)*(chop.rg-.5);
+        vec4 waves=field(wind*vec2(.021,.090)+vec2(.28,-.46)*t);
+        vec4 ripple=field(wind*vec2(.057,.189)+vec2(-.53,.69)*t);
+        float slope=.69*waves.r+.31*ripple.b;
+        sea+=vec3(.026,.044,.034)*(smoothstep(.18,.8,slope)-.49);
+        float breakLight=smoothstep(.66,.78,slope)*smoothstep(.37,.85,chop.g);
+        float glitter=smoothstep(.775,.899,slope)*smoothstep(.45,.84,waves.g+.19*chop.b);
+        sea+=vec3(.10,.148,.125)*breakLight;
+        sea=mix(sea,vec3(.92,1.,1.),glitter*.89);
+        gl_FragColor=vec4(sea,1.);
       }`,
   });
   const plane = new T.Mesh(new T.PlaneGeometry(100000, 90000), mat);
   plane.rotation.x = -Math.PI / 2;
   plane.position.y = -1;
-  return { plane, uniforms: mat.uniforms };
+  return { plane, uniforms: mat.uniforms, dispose: () => noise.dispose() };
 }
+
+// Expand the geometry with the UVs so the foam line stays put and the new
+// shallows count toward the frustum bounds at the edge of a scrolling map.
+const shelfScale = 1.32;
 export function surf() {
   const mat = new T.ShaderMaterial({
     uniforms: { t: { value: 0 } },
-    vertexShader: `varying vec2 v;void main(){v=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    vertexShader: `varying vec2 v;void main(){
+      v=(uv*2.-1.)*${shelfScale};
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`,
     fragmentShader: `varying vec2 v;uniform float t;
     void main(){
       float l=length(v);
@@ -49,16 +80,18 @@ export function surf() {
       float line=smoothstep(.815,.829,r)*(1.-smoothstep(.829,.859,r));
       float wash=smoothstep(.70,.78,r)*(1.-smoothstep(.78,.835,r));
       float glow=1.-smoothstep(.79,1.,r);
+      float shelf=1.-smoothstep(.82,1.25,r+.037*wave);
       float ao=(1.-smoothstep(.60,.86,length(v-vec2(.045,.07))));
-      vec3 c=mix(vec3(.39,1.,.97),vec3(.0,.19,.60),ao);
+      vec3 c=mix(vec3(.11,.98,.82),vec3(.44,1.,.98),glow);
+      c=mix(c,vec3(.0,.19,.60),ao);
       float outer=1.-smoothstep(.003,.014,abs(r-.917-.02*wave));
       float white=line*.94+wash*.6+.7*outer*smoothstep(.15,.8,wave);
-      gl_FragColor=vec4(mix(c,vec3(.99,1.,1.),white),.58*glow+white*.55);
+      gl_FragColor=vec4(mix(c,vec3(.99,1.,1.),white),.30*glow+.35*shelf+white*.55);
     }`,
     transparent: true,
     depthWrite: false,
   });
-  return new T.Mesh(new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), mat);
+  return new T.Mesh(new T.PlaneGeometry(2 * shelfScale, 2 * shelfScale).rotateX(-Math.PI / 2), mat);
 }
 
 export function boat(mat: T.Material, fishing = false, look?: string) {
@@ -73,13 +106,13 @@ export function boat(mat: T.Material, fishing = false, look?: string) {
     [-13, 31],
     [-22, 7],
   ];
-  const jet = look === 'skin-4',
+  const tide = look === 'boat-tide', jet = look === 'skin-4',
     ghost = look === 'skin-5',
     royal = look === 'skin-6',
     orange = look === 'boat-orange';
-  const skin = fishing ? 0xed4727 : orange ? 0xff5d11 : ghost ? 0x441588 : royal ? 0x1640cd : 0xffbb17;
-  b.relief(ghost ? 0x240d48 : orange ? 0xff5d11 : 0x1b528c, outline, 6, 3, 2, 0, 3, 0, [-Math.PI / 2, 0, 0]);
-  b.relief(ghost ? 0xcb6bff : jet ? 0x18172a : royal ? 0xffc20c : 0xffffff, outline, 7, 6, 2, 0, 10, 0, [
+  const skin = fishing ? 0xed4727 : jet ? 0x211e30 : tide ? 0x00d5c9 : orange ? 0xff5d11 : ghost ? 0x441588 : royal ? 0x1640cd : 0xffbb17;
+  b.relief(ghost ? 0x240d48 : jet ? 0x10132b : orange ? 0xff5d11 : 0x1b528c, outline, 6, 3, 2, 0, 3, 0, [-Math.PI / 2, 0, 0]);
+  b.relief(ghost ? 0xcb6bff : jet || royal || tide ? 0xffc20c : 0xffffff, outline, 7, 6, 2, 0, 10, 0, [
     -Math.PI / 2,
     0,
     0,
@@ -120,32 +153,34 @@ export function boat(mat: T.Material, fishing = false, look?: string) {
       b.sphere(0xfe63ff, 25 * s, 22, 21, 6, 11, 6);
     }
     b.box(0xca26fb, 11, 78, -2, 20, 10, 4, 1);
+  } else if (jet) {
+    // Keep the prize's black saddle, gold flank bolts and swept tail readable at map scale.
+    b.box(0x101026, 0, 26, 18, 24, 14, 41, 5, [-0.14, 0, 0]);
+    b.box(0xffb408, 0, 24, -17, 31, 13, 25, 5, [-0.38, 0, 0]);
+    b.box(0x191933, 0, 32, -12, 27, 10, 17, 4, [-0.55, 0, 0]);
+    b.box(0x83e5ff, 0, 36, -14, 19, 2, 5, 0, [-0.55, 0, 0]);
+    for (const side of [-1, 1]) {
+      // Sharp, flat inlays use a single bevel instead of the rounded cabin profile.
+      const bolt = new T.Shape();
+      bolt.moveTo(-7 * side, 38);
+      for (const [x,y] of [[8, 1], [2, 3], [11, -35], [-8, 0], [-2, -1]]) bolt.lineTo(x * side, y);
+      bolt.closePath();
+      const panel = new T.ExtrudeGeometry(bolt, { depth: 5, bevelSegments: 1, bevelThickness: 1, bevelSize: 1 });
+      b.piece(panel, 0xffdc12, side * 20, 20, 6, [-Math.PI / 2, side * 0.38, -side * 0.1]);
+      b.box(0xffa905, side * 15, 31, 32, 7, 23, 17, 3, [0.63, 0, -side * 0.18]);
+    }
   } else {
-    b.box(jet ? 0x171631 : 0x192e51, 0, 21, 16, 30, 6, 20, 2);
+    b.box(0x192e51, 0, 21, 16, 30, 6, 20, 2);
     b.box(0x183869, 0, 24, -7, 32, 10, 27, 4, [-0.32, 0, 0]);
     b.box(0x5bcdf7, -11, 29, -7, 4, 1, 20, 0, [-0.32, 0, 0]);
-    if (jet) {
-      b.box(0x241939, 0, 35, -3, 42, 6, 8, 3);
-      b.box(0xffda00, 0, 30, 16, 18, 13, 33, 6);
-      for (const s of [-1, 1])
-        b.relief(
-          0xffe700,
-          [
-            [-5, -18],
-            [10, 0],
-            [2, 0],
-            [8, 22],
-            [-9, -4],
-            [-2, -4],
-          ],
-          1,
-          4,
-          1,
-          24 * s,
-          20,
-          15,
-          [-Math.PI / 2, 0, -s * 0.43],
-        );
+    if (tide) {
+      b.box(0xe9ffff, 0, 27, 20, 30, 14, 20, 4);
+      b.relief(0x0283b4, [[-11,-6],[-3,19],[3,24],[6,5],[16,-6]], 3, 2, 1, 0, 36, 23, [0, Math.PI/2, 0]);
+      for (const side of [-1, 1]) {
+        b.line(0xffdf55, [[0,24,-44],[side*15,24,-20],[side*18,24,25]], 2);
+        b.sphere(0xf4ffff, side*23, 19, 14, 6, 4, 21, [0, side*0.48, 0]);
+        b.sphere(0x0dced8, side*26, 20, 19, 4, 4, 12, [0, side*0.48, 0]);
+      }
     } else if (orange || royal) {
       for (const s of [-1, 1]) {
         b.box(0xfffcde, s * 8, 26, 19, 13, 9, 18, 3);
@@ -269,7 +304,7 @@ export function coastWave(index: number, base: ReturnType<typeof surf>) {
     tri = [];
   for (let k = 0; k < n; k++) {
     const a = (tau * k) / n,
-      r = shore(index, a);
+      r = shelfScale * shore(index, a);
     const x = Math.sin(a),
       z = Math.cos(a);
     pos.push(x * r, 0, z * r * 0.97);

@@ -6,11 +6,14 @@ import {
 } from "../core/identity";
 import { gymTitle } from "../core/islandTour";
 import { enterNickname } from "../platform/nickname";
-import { icon, frameArt } from "./m1Style";
+import { icon, accountPortrait } from "./m1Style";
 import { playerFace } from "./profileArt";
 import { mark } from "./bookArt";
 import type { Paint } from "./paint";
 import type { ScreenState } from "./types";
+
+const columns = 6;
+const pageSize = columns * 3;
 
 export class PlayerProfile {
   private selected = 0;
@@ -24,7 +27,7 @@ export class PlayerProfile {
     this.changedAt = -1000;
     this.pageIndex = Math.max(
       0,
-      Math.floor(avatarCatalog.findIndex((a) => a.id === this.selected) / 6),
+      Math.floor(avatarCatalog.findIndex((a) => a.id === this.selected) / pageSize),
     );
     this.error = this.pending = "";
   }
@@ -56,7 +59,7 @@ export class PlayerProfile {
     const id = s.identity,
       c = s.islands.cleared,
       chosen = this.selected;
-    const can = unlockedFace(chosen, c);
+    const can = unlockedFace(chosen, c, s.circuit.xp);
     const change = can && chosen !== id.avatar;
     const pop = p.motion
       ? Math.sin(
@@ -67,8 +70,7 @@ export class PlayerProfile {
     p.shiftY(-p.edge * 0.46, () => {
       p.veil(-125, 198, 1150, 307);
       const preview = 194 + 10 * pop;
-      playerFace(p, chosen, 187 - preview / 2, 348 - preview / 2, preview);
-      frameArt(p, s.islands.m1.wear.frame, 187, 348, preview, true);
+      accountPortrait(p, chosen, s.islands.m1.wear.frame, 187, 348, preview);
       p.text(
         chosen === id.avatar ? "玩家昵称" : "头像预览",
         338,
@@ -97,90 +99,65 @@ export class PlayerProfile {
     p.shiftY(p.edge * 0.19, () => {
       p.box(49, 610, 802, 756, "#204992", "#081d45", 36);
       p.ink("海岛头像", 450, 678, 50, "#fff", 493);
-      const pages = Math.ceil(avatarCatalog.length / 6);
+      const pages = Math.ceil(avatarCatalog.length / pageSize);
       if (pages > 1) {
-        p.button(
-          85,
-          635,
-          104,
-          87,
-          "‹",
-          () => {
-            this.pageIndex = (this.pageIndex + pages - 1) % pages;
-          },
-          "blue",
-          48,
-        );
-        p.button(
-          711,
-          635,
-          104,
-          87,
-          "›",
-          () => {
-            this.pageIndex = (this.pageIndex + 1) % pages;
-          },
-          "blue",
-          48,
-        );
-        p.text(
-          this.pageIndex + 1 + " / " + pages,
-          633,
-          677,
-          32,
-          "#c3efff",
-          105,
-        );
-      }
-      avatarCatalog
-        .slice(this.pageIndex * 6, this.pageIndex * 6 + 6)
-        .forEach(({ name, id: face }, i) => {
-          const x = 196 + (i % 3) * 254,
-            y = 840 + Math.floor(i / 3) * 273,
-            locked = !unlockedFace(face, c);
-          const press = p.hit(x - 111, y - 112, 222, 250, () => {
-            this.selected = face;
+        for (const dir of [-1, 1]) {
+          p.button(dir < 0 ? 82 : 721, 630, 98, 85, dir < 0 ? "‹" : "›", () => {
+            this.pageIndex = (this.pageIndex + pages + dir) % pages;
+            this.selected = avatarCatalog[this.pageIndex * pageSize].id;
             this.changedAt = p.now;
             this.error = "";
-          });
-          p.g.save();
-          p.g.translate(x, y + (press ? 5 : 0));
-          const enter = p.motion
-            ? Math.min(1, Math.max(0, (p.elapsed - 20 * i) / 218))
-            : 1;
-          const scale =
-            1 - 0.12 * (1 - enter) ** 3 + (chosen === face ? 0.04 * pop : 0);
-          p.g.scale(scale, scale);
-          if (chosen === face)
-            p.panel(-99, -99, 198, 198, 36, "#ffec46", "#fff9b0", 3);
-          playerFace(p, face, -91, -91, 182);
-          if (locked) {
-            p.panel(-91, -91, 182, 182, 28, "#071b4d63");
-            icon(p, "sys", 8, 71, 70, 61);
-          }
-          if (face === id.avatar) icon(p, "sys", 7, 73, 70, 67);
-          p.text(
-            name,
-            0,
-            128,
-            33,
-            chosen === face ? "#ffea54" : locked ? "#c5daf8" : "#fff",
-            226,
-          );
-          p.g.restore();
+          }, "blue", 46);
+        }
+        p.text(this.pageIndex + 1 + " / " + pages, 638, 677, 31, "#c3efff", 105);
+      } else {
+        let owned = 0;
+        for (const face of avatarCatalog) if (unlockedFace(face.id, c, s.circuit.xp)) owned++;
+        p.text(owned + " / " + avatarCatalog.length, 739, 678, 32, "#c3efff", 138);
+      }
+      const first = this.pageIndex * pageSize;
+      const end = Math.min(avatarCatalog.length, first + pageSize);
+      for (let idx = first; idx < end; idx++) {
+        const { name, id: face, tier } = avatarCatalog[idx];
+        const i = idx - first,
+          x = 135 + (i % columns) * 126,
+          y = 790 + Math.floor(i / columns) * 169,
+          locked = !unlockedFace(face, c, s.circuit.xp);
+        const press = p.hit(x - 61, y - 65, 122, 159, () => {
+          this.selected = face;
+          this.changedAt = p.now;
+          this.error = "";
         });
-      p.text(
-        can
-          ? chosen === id.avatar
-            ? "换球员不影响大厅头像"
-            : "仅更换大厅头像"
-          : "通关" + gymTitle(avatarById(chosen)!.gym) + "解锁",
-        450,
-        1305,
-        34,
-        "#c3efff",
-        699,
-      );
+        p.g.save();
+        p.g.translate(x, y + (press ? 4 : 0));
+        const enter = p.motion ? Math.min(1, Math.max(0, (p.elapsed - 10 * i) / 195)) : 1;
+        const scale = 1 - 0.12 * (1 - enter) ** 3 + (chosen === face ? 0.035 * pop : 0);
+        p.g.scale(scale, scale);
+        p.panel(-57, -57, 114, 114, 22, chosen === face ? "#ffec46" : "#051637");
+        playerFace(p, face, -51, -51, 102);
+        if (locked) {
+          p.panel(-51, -51, 102, 102, 18, "#071b4d66");
+          icon(p, "sys", 8, 36, 38, 43);
+        }
+        if (face === id.avatar) icon(p, "sys", 7, 36, 38, 46);
+        const tint = tier === "王牌" ? "#ffd071" : tier === "主力" ? "#71eaff" : "#e0edff";
+        p.text(name, 0, 78, 26, chosen === face ? "#fffa69" : tint, 115);
+        p.g.restore();
+      }
+      const face = avatarById(chosen);
+      const xp = s.circuit.xp[face.tile] ?? 0;
+      const base = avatarById(face.tile);
+      let condition = s.names[face.tile] + "熟练度达 " + face.xp + " 解锁 · 还差 " + (face.xp - xp);
+      if (!face.tier && face.gym >= 0) {
+        condition = "通关" + gymTitle(face.gym) + "或" + condition;
+      } else if (face.tier && !unlockedFace(base.id, c, s.circuit.xp)) {
+        condition = "先解锁" + base.name + " · " + (xp < face.xp
+          ? "再将" + s.names[face.tile] + "熟练度升到 " + face.xp
+          : "通关" + gymTitle(base.gym) + "或熟练度达 " + base.xp);
+      }
+      p.rect(97, 1248, 706, 3, p.grad(97, 0, 803, 0, "#75baff00", "#75baffaa", "#75baff00"));
+      p.text(can ? chosen === id.avatar ? "换球员不影响大厅头像" : "仅更换大厅头像" : condition,
+        450, 1303, 33, can ? "#c3efff" : "#ffed81", 749);
     });
     p.shiftY(p.edge * 0.49, () => {
       p.button(51, 1435, 326, 118, "我的战绩", stats, "blue", 44);
@@ -191,7 +168,7 @@ export class PlayerProfile {
         118,
         change ? "使用头像" : "返回大厅",
         () => {
-          if (change && !id.equip(chosen, c)) {
+          if (change && !id.equip(chosen, c, s.circuit.xp)) {
             this.error = "保存失败，请重试";
             return;
           }

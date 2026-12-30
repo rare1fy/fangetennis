@@ -1,3 +1,7 @@
+import albumNav from '../assets/albumNav.png';
+import m3Coconut from '../assets/m3Coconut.png';
+import m3Honors from '../assets/m3Honors.png';
+import m3Tide from '../assets/m3Tide.png';
 import m1goods04 from '../assets/m1goods04.png';
 import m1nav05 from '../assets/m1nav05.png';
 import m1faces05 from '../assets/m1faces05.png';
@@ -17,6 +21,8 @@ import m1Gallery from '../assets/m1Gallery.png';
 import m1Cup0 from '../assets/m1Cup0.png';
 import m1Horizon0 from '../assets/m1Horizon0.png';
 import m1Cup1 from '../assets/m1Cup1.png';
+import stickerCase from '../assets/stickerCase.png';
+import voyageScenes from '../assets/voyageScenes.png';
 import m1Horizon1 from '../assets/m1Horizon1.png';
 import m1Cup2 from '../assets/m1Cup2.png';
 import m1Horizon2 from '../assets/m1Horizon2.png';
@@ -52,6 +58,7 @@ import defeat from '../assets/defeat.png';
 import { mini } from './mini';
 import { loadPack, readImage } from './stream';
 const webArt = {
+  albumNav, m3Tide, m3Honors, m3Coconut,
   m1goods04,
   m1nav05,
   m1faces05,
@@ -73,6 +80,7 @@ const webArt = {
   m1Cup0,
   m1Horizon0,
   m1Cup1,
+  stickerCase, voyageScenes,
   m1Horizon1,
   m1Cup2,
   m1Horizon2,
@@ -138,12 +146,12 @@ export async function loadImages(
 ): Promise<Record<Atlas, CanvasImageSource>> {
   const deferred: Atlas[] = ['prize', 'defeat'];
   // Only the online build has separate atlas URLs. Keep the first island,
-  // all six players' result animations and every menu ready on first use.
+  // all six result animations and the album button ready. Medals and reunion rewards stream when seen.
   if (!mini && webArt.islandUI.startsWith('./assets/')) {
     deferred.push(
       'm1Cup1', 'm1Cup2', 'm1Cup3', 'm1Cup4', 'm1Cup5',
-      'm1Horizon1', 'm1Horizon2', 'm1Horizon3', 'm1Horizon4', 'm1Horizon5',
-      'm1Grand',
+      'stickerCase', 'voyageScenes', 'm1Horizon1', 'm1Horizon2', 'm1Horizon3', 'm1Horizon4', 'm1Horizon5',
+      'm1Grand', 'm3Honors', 'm3Coconut', 'm3Tide',
     );
   }
   const names = (Object.keys(webArt) as Atlas[]).filter((name) => !deferred.includes(name));

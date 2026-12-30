@@ -6,7 +6,14 @@ import { Paint, white, yellow } from '../ui/paint';
 import { lookTile } from '../present/looks';
 import type { ScreenFrame } from '../ui/backdrop';
 
-export function showingUltimate(s: Match) {
+type CutIn = {
+  phase: Match['phase'];
+  motionOK: boolean;
+  focus: { id: number; elapsed: number; banner: number; who?: number; ult?: boolean; name?: string } | null;
+  ball: { cutIn?: boolean; special?: string; united?: boolean };
+};
+
+export function showingUltimate(s: CutIn) {
   const f = s.focus;
   return !!(s.phase === 'live' && s.ball.cutIn && f?.ult && f.elapsed >= 0 && f.elapsed < f.banner);
 }
@@ -16,9 +23,21 @@ const smooth = (x: number) => {
 };
 const punch = (x: number) => 1 - (1 - clamp(x, 0, 1)) ** 3;
 
+const bannerCenter = (who?: number) => who ? 1205 : 320;
+
+// Sample the base and knob separately as the banner crosses a held thumb.
+// Keep the direction arc and touch geometry unchanged.
+export function stickBaseOpacity(s: CutIn, y: number) {
+  if (!s.focus || !showingUltimate(s)) return 1;
+  const { who, elapsed, banner } = s.focus;
+  const distance = Math.abs(y - bannerCenter(who));
+  const overlap = smooth((224 - distance) / 74);
+  return 1 - 0.84 * overlap * smooth(Math.min(elapsed, banner - elapsed) / 0.09);
+}
+
 // Paint on the opposite baseline from the hitter. A full-height opening is
 // followed by a long readable hold, then a peel towards the edge of the HUD.
-export function ultimateCard(s: Match, g: CanvasRenderingContext2D, images: Images, view: ScreenFrame) {
+export function ultimateCard(s: CutIn, g: CanvasRenderingContext2D, images: Images, view: ScreenFrame) {
   if (!showingUltimate(s)) return;
   const f = s.focus,
     id = f.id,
@@ -36,13 +55,14 @@ export function ultimateCard(s: Match, g: CanvasRenderingContext2D, images: Imag
   }
   const start = punch(t / 0.145),
     exit = smooth((t - 0.83) / 0.17);
-  const y0 = who ? 1205 : 320;
+  const y0 = bannerCenter(who);
   const width = Math.max(600, 450 - view.left + 42);
   g.save();
   g.translate(450, y0 + (who ? 25 : -65) * exit);
   g.transform(1, -0.049, 0, 1, 0, 0);
   g.globalAlpha = clamp(Math.min(1, t * 28, (1 - t) * 15), 0, 1);
-  g.scale(1, (who ? 0.83 : 1) * (0.065 + 0.935 * start - 0.93 * exit));
+  const reveal = (who ? 0.83 : 1) * (0.065 + 0.935 * start - 0.93 * exit);
+  g.scale(1, reveal);
   // Bevels, a two-colour keyline, and changing direction on a counter.
   p.rect(-width, -115, 2 * width, 238, '#040820c9');
   p.rect(-width, -110, 2 * width, 220, p.grad(-width, 0, width, 0, color, white, color));
@@ -70,9 +90,12 @@ export function ultimateCard(s: Match, g: CanvasRenderingContext2D, images: Imag
   );
   g.clip();
   const human = image === images.vinylHeads || image === images.looks;
-  const scale = human ? 415 : 394;
+  // The diagonal window opens vertically. Keep the face at its natural aspect
+  // inside it, including the shallower opponent banner. Both scales stay strictly positive.
+  g.scale(1, 1 / reveal);
+  const scale = (human ? 415 : 394) * (who ? 0.90 : 1);
   const center = -255 - 190 * (1 - start) + 32 * t;
-  g.translate(center, human ? -31 : -18);
+  g.translate(center, (human ? -31 : -18) - (who ? 10 : 0));
   g.rotate(0.048);
   g.drawImage(image, x, y, span, span, -scale * 0.5, -scale * 0.5, scale, scale);
   g.restore();
@@ -127,7 +150,7 @@ export function ultimateCard(s: Match, g: CanvasRenderingContext2D, images: Imag
 
 // Peripheral streaks point back at the actual racket, leaving the flight path
 // and aiming mark clear. Time uses the real clock even while physics slows.
-export function actionPulse(s: Match, g: CanvasRenderingContext2D, view: ScreenFrame, x: number, y: number) {
+export function actionPulse(s: CutIn, g: CanvasRenderingContext2D, view: ScreenFrame, x: number, y: number) {
   if (!s.motionOK || !showingUltimate(s)) return;
   const f = s.focus,
     a = f.elapsed;
@@ -157,6 +180,60 @@ export function actionPulse(s: Match, g: CanvasRenderingContext2D, view: ScreenF
     g.fill();
   }
   g.restore();
+}
+
+export function contactFlash(
+  g: CanvasRenderingContext2D, view: ScreenFrame, ox: number, oy: number, c: string, v: number,
+) {
+  g.save();
+  const shade = g.createRadialGradient(ox, oy, 125, ox, oy, 1230);
+  shade.addColorStop(0, '#060b2300');
+  shade.addColorStop(1, '#080d2ac9');
+  g.globalAlpha = v;
+  g.fillStyle = shade;
+  g.fillRect(view.left, view.top, view.width, view.height);
+  g.translate(ox, oy);
+  g.globalCompositeOperation = 'lighter';
+  // The contact flash peaks at racquet extension, then falls away before the bounce.
+  g.globalAlpha = 0.45 * Math.pow(v, 7);
+  const flare = g.createRadialGradient(0, 0, 0, 0, 0, 78);
+  flare.addColorStop(0, 'white');
+  flare.addColorStop(0.22, c + 'bd');
+  flare.addColorStop(1, c + '00');
+  g.fillStyle = flare;
+  g.fillRect(-114, -114, 228, 228);
+  g.rotate(-0.24);
+  g.scale(1, 0.058);
+  g.scale(2, 1);
+  g.fillRect(-114, -114, 228, 228);
+  g.restore();
+}
+
+// Skia builds separate raster pipelines for the thin opening, translucent
+// portrait and expanded banner. Submit those combinations before live play.
+// The throwaway canvas never touches the HUD or the match state.
+export function prepareCutIn(images: Images, view: ScreenFrame) {
+  if (typeof document === 'undefined' || typeof OffscreenCanvas === 'undefined') return;
+  try {
+    const surface = new OffscreenCanvas(720, 418);
+    const context = surface.getContext('2d');
+    if (!context || !surface.transferToImageBitmap) return;
+    // Paint and this renderer use only the common subset of the two 2D contexts.
+    const g = context as unknown as CanvasRenderingContext2D;
+    g.scale(.8, .8);
+    for (const elapsed of [.007, .031, .12]) {
+      const cue: CutIn = {
+        phase: 'live', motionOK: true, ball: {cutIn: true},
+        focus: {id: 0, who: 0, ult: true, elapsed, banner: tempo.banner},
+      };
+      actionPulse(cue, g, view, 440, 140);
+      contactFlash(g, view, 440, 140, fxColors[0], .49);
+      ultimateCard(cue, g, images, view);
+      surface.transferToImageBitmap().close();
+    }
+  } catch {
+    // Context allocation and bitmap transfer can be unavailable in a WebView.
+  }
 }
 
 export function pointCard(s: Match, g: CanvasRenderingContext2D, view: ScreenFrame) {

@@ -153,7 +153,7 @@ try {
     await page.waitForTimeout(320);
   };
   await androidBack(false);
-  await tap('单打·练习');
+  await tap('练习');
   await waitForLabels('单打与练习', '慢速接球', '原速接球');
   await page.waitForTimeout(400);
   await capture('01a-单打与接球');
@@ -162,7 +162,7 @@ try {
   await androidBack(true);
   await waitForLabels('单打与练习');
   await androidBack(true);
-  await waitForLabels('单打·练习');
+  await waitForLabels('练习');
   await androidBack(false);
   await tap('球场');
   await waitForLabels('我的球场', '特效拖尾', '网球', '球拍', '光照');
@@ -181,6 +181,12 @@ try {
   await androidBack(true);
   await waitForLabels('开始挑战');
   await tap('开始挑战');
+  await waitForLabels('免费的午餐？', '跳过');
+  await page.waitForTimeout(500);
+  await capture('01d-序章');
+  await tap('跳过');
+  await waitForLabels('熔岩岛', '开始挑战');
+  await androidBack(true);
   await waitForLabels('海岛巡回赛', '进入道馆');
   await page.waitForTimeout(750);
   const map = await capture('02-海岛巡回赛');
@@ -190,13 +196,14 @@ try {
   const stage = await capture('03-首关挑战');
   await tap('开始挑战');
   // On court the lobby loop crossfades into the match battle BGM.
-  await waitForLabels('导师', ':');
+  await waitForLabels('0', ':');
+  assert.ok(!(await view()).labels.some(({text})=>text==='导师'), '首章不应出现导师');
   await page.evaluate(() => window.resetPeaks());
   await page.waitForFunction(() => window.releaseView().started);
   await page.waitForTimeout(180);
   const match = await capture('04-首关开赛');
   const { taps } = await view();
-  assert.equal(taps.length, 10, '未收到十次可信触控');
+  assert.equal(taps.length, 11, '含序章跳过，应收到 11 次可信触控');
   assert.ok(match.peaks.effects > 0.0001, '开赛后音效无输出');
   assert.ok(match.peaks.music > 0.0001, '开赛后战斗音乐无输出');
   assert.ok(home.labels.includes('商店') && home.labels.includes('0/30'), '未检测到 M1 新档大厅');
@@ -209,7 +216,8 @@ try {
   await waitForLabels('比赛暂停', '继续比赛');
   await capture('05-暂停');
   await androidBack(true);
-  await waitForLabels('导师', ':');
+  await waitForLabels('0', ':');
+  assert.ok(!(await view()).labels.some(({text})=>text==='导师'), '首章不应出现导师');
   assert.equal(await digest(), sha256, '验收中途成包已变更，请重新运行');
   assert.deepEqual(errors, []);
   await mkdir(out, { recursive: true });

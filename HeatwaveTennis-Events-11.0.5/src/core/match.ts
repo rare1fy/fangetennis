@@ -1,3 +1,5 @@
+import { breakTile, gatherGem, startTreasure, type TreasureCourse } from './treasure';
+import { canField, selectedHeroKey } from './m3Career';
 import {Identity} from './identity';
 import {
   make10,
@@ -47,6 +49,9 @@ import { bookFrom, playerBookKey, recordPlayer } from './playerBook';
 import { islandKit, type GearPlay } from '../equipment/effects';
 import { gearFrom, wearGear, craftGear } from '../equipment/gear';
 import {redeemPrize,type M1Result} from './m1';
+import { courtKinds, createCourt, courtShot, finishCourtPoint, resetCourtPoint, type CourtState } from './m2Court';
+import type { VoyageCard } from './m2Voyage';
+import { ArenaPlay, closeArena, startArena } from './m3Arena';
 import { StickerSequence, restoreStickers, type StickerBubble } from './stickers';
 import type {
   Ball,
@@ -115,12 +120,21 @@ export class Match {
   circuit = progressFrom();
   islands = tourFrom();
   tourAI: TourAI | null = null;
+  court: CourtState | null = null;
+  treasure: TreasureCourse = null;
+  doubleTreasure = -1;
+  chooseTreasure(slot: number, double: boolean) {
+    if (this.mode === 'home' || this.mode === 'end') this.doubleTreasure = double ? slot : -1;
+  }
+  special: VoyageCard | null = null;
+  arena: ArenaPlay | null = null;
   islandTrial = false;
+  islandSkipDrop = false;
   islandAward: Chest | null = null;
   m1Result:M1Result|null=null;
   m1Deficit=0; m1LastFused=false;
   islandDirty=false;
-  claimPrize(gym:number,stars:number,part?:number){return redeemPrize(this,gym,stars,part)}
+  claimPrize(gym:number,stars:number,part?:number,equip=false){return redeemPrize(this,gym,stars,part,equip)}
   private writeIsland() {
     try {
       this.store?.writeStore(islandKey, JSON.stringify({ ...this.islands, gear: this.gear }));
@@ -201,10 +215,14 @@ export class Match {
     this.saveCircuit();
     this.playCue('pick', this.hero);
   }
-  beginActivity(kind: Activity, slot = 0, trial = false) {
+  beginActivity(kind: Activity, slot = 0, trial = false, skipDrop = false) {
     if (this.net || (this.mode !== 'home' && this.mode !== 'end')) return;
-    const stage = circuitConfig(this, kind, slot);
+    const stage: ReturnType<typeof circuitConfig> =
+      kind === 'arena' ? startArena(this, slot) : circuitConfig(this, kind, slot, skipDrop);
     if (!stage) return;
+    this.islandSkipDrop = kind === 'island' && skipDrop && this.islands.boxes.length === 4;
+    this.special = 'kinds' in stage ? stage as VoyageCard : null;
+    if (kind === 'island') this.islands.m1.introSeen = true;
     this.islandTrial =
       kind === 'island' && trial && this.islands.losses[slot] >= 5 && !this.islands.tried[slot];
     if (this.islandTrial) {
@@ -228,6 +246,13 @@ export class Match {
     if (this.activity === 'solo') this.play();
     else this.beginActivity(this.activity, this.activitySlot);
   }
+  // Stage-based so replaying the first island always teaches unaided play.
+  get mentorStage() {
+    if (this.activity === 'island') return this.activitySlot < 10 ? 0 : this.activitySlot < 14 ? 1 : 2;
+    // Early sea encounters branch off the route before the player has met a mentor.
+    if (this.activity === 'encounter') return this.islands.cleared[0] < 10 ? 0 : this.islands.cleared[1] < 5 ? 1 : 2;
+    return 2;
+  }
   get islandOpenerPartner() {
     const next = (this.hero + 1) % 6;
     return next === this.soloRival ? (next + 1) % 6 : next;
@@ -235,7 +260,7 @@ export class Match {
   grantIslandOpener() {
     if (
       this.mode !== 'play' || this.activity !== 'island' || !this.tourAI || this.net || this.versus ||
-      this.phase !== 'ready' || this.round !== 0 || this.growth[0].opener != null
+      this.mentorStage < 2 || this.phase !== 'ready' || this.round !== 0 || this.growth[0].opener != null
     ) return false;
     // A single guest on the first successful return. Leave the mentor draw,
     // meter and progression alone even if the player misses several feeds.
@@ -317,6 +342,16 @@ export class Match {
     return this.target === 5 ? '闪电单打' : this.target === 7 ? '标准单打' : '海岛单打';
   }
   hero = 0;
+  selectHero(id: number) {
+    if (!canField(this, id)) return false;
+    this.hero = id;
+    try {
+      this.store?.writeStore(selectedHeroKey, String(id));
+    } catch {
+      this.disk10 = false;
+    }
+    return true;
+  }
   mode: string = '';
   follow = false;
   x = 0;
@@ -449,7 +484,7 @@ export class Match {
     if(change()&&this.saveIsland())return true;
     this.gear=old; this.islands.m1.wish=wish;return false;
   }
-  stickerSlots = [3, 0, 38, 5, 40];
+  stickerSlots = Array<number>(5).fill(-1);
   stickerWins = 0;
   hideRivalStickers = false;
   rivalStickers: number[] | null = null;
@@ -464,7 +499,7 @@ export class Match {
       const save = JSON.parse(store?.readStore(islandKey) || '{}');
       this.gear = gearFrom(save?.gear);
       let oldQuota;
-      if (save?.silverDay == null) {
+        if (save?.offers == null || save?.silverDay == null) {
         try {
           oldQuota = JSON.parse(store?.readStore('tennis.rewarded.v1') || 'null');
         } catch {
@@ -539,12 +574,25 @@ export class Match {
     );
     this.circuit.xp = xp;
     this.tour.mp = xp.slice();
+    // Restore only after reconciling old careers, without granting a locked player.
+    try {
+      const saved = store?.readStore(selectedHeroKey);
+      if (saved && /^[0-5]$/.test(saved) && canField(this, Number(saved))) this.hero = Number(saved);
+    } catch {
+      this.disk10 = false;
+    }
     this.syncMix();
     this.home();
     this.settleIslandScores();
   }
   fire(who: number, quality: number, offset: number, serve = false) {
+    const old = this.ball;
     fire(this, who, quality, offset, serve);
+    this.arena?.shot(this, who, serve, old);
+    if (this.court) courtShot(this, who, serve);
+    if (this.treasure && !who) {
+      this.treasure.shot = !serve ? this.ball : null;
+    }
     if (!who && !serve) {
       if (quality === 2) this.rallyGoals.perfect++;
       if (this.x < -0.9) this.rallyGoals.wings |= 1;
@@ -596,6 +644,12 @@ export class Match {
       if (this.phase === 'live') this.landingSounds(this.time - dt, this);
     }
     advance(this, dt, dx, dz);
+    // A first-bounce return can already be replaced by the rival's swing.
+    const course = this.treasure;
+    if (course?.gem && this.phase === 'live' && gatherGem(course, this.x, this.z, this.time))
+      this.playCue('gem', course.x);
+    if (course?.shot?.bounced && breakTile(course, course.shot, this.time))
+      this.playCue('breakTile', course.x);
   }
   contactZone(side = 0) {
     return contactZone(this, side);
@@ -905,6 +959,7 @@ export class Match {
       p.tx = side * Math.min(5.6, Math.abs(p.tx) + 0.28);
   }
   pace10(k, d) {
+    if (this.arena && k && this.ball.arenaIce) return 0.92;
     let v = 1;
     if (this.eventId === 7 && inWave(this.time, k ? this.ai : this.x)) v += tideBoost;
     if (!k && this.eq10) {
@@ -916,6 +971,7 @@ export class Match {
     return v;
   }
   zone10() {
+    if (this.arena?.has(11)) return 1.08;
     if (this.islandGear) return this.islandGear.window;
     const e = this.eq10;
     return e
@@ -986,7 +1042,7 @@ export class Match {
     return this.training < 0 && Math.max(...this.score) >= this.finishLine && this.score[0] !== this.score[1];
   }
   // Both hosts consume the same wall-clock slice. Only portrait timing and
-  // hitstop run during a freeze; all gameplay receives the same scaled delta.
+  // hitstop run during contact. After release the clock stays at real speed.
   matchDelta(dt: number) {
     if (this.phase !== 'live') return dt;
     const p = this.ball;
@@ -999,10 +1055,7 @@ export class Match {
       if (this.hitstop < 1e-10) this.hitstop = 0;
       dt -= held;
     }
-    if (!dt || !p.slowSpan) return dt;
-    if (p.age >= p.slowSpan) return dt;
-    const f = p.age / p.slowSpan;
-    return dt * (1 - (p.force === 4 ? 0.56 : 0.36) * (1 - f) * (1 - f));
+    return dt;
   }
   impact(who, type, col) {
     this.extraFX.push({
@@ -1030,8 +1083,8 @@ export class Match {
   settleMentor(k, winner) {
     const d = this.growth[k],
       count = this.round + 1;
-    if (this.training >= 0 || this.lesson >= 0 || d.level === 2) return;
-    const [entry, unite] = this.quick ? [2, 4] : this.target === 7 ? [3, 5] : [5, 8];
+    if (this.training >= 0 || this.lesson >= 0 || d.level >= this.mentorStage) return;
+    const [entry, unite] = (this.activity === 'island' || this.activity === 'encounter') ? [1, 2] : this.quick ? [2, 4] : this.target === 7 ? [3, 5] : [5, 8];
     this.rating[k] = Math.min(
       150,
       this.rating[k] + Math.min(22, 15 + 3 * Number(k === winner) + d.earned + 2 * Number(this.hot())),
@@ -1061,15 +1114,21 @@ export class Match {
   }
 
   startGrowth() {
+    this.arena = this.activity === 'arena' && !this.net && !this.versus && this.training < 0
+      ? new ArenaPlay(this.islands.arena.skills) : null;
     this.tourAI = null;
+    if (this.special?.kind !== this.activity) this.special = null;
     if (this.activity === 'island' && !this.net && !this.versus) {
       const slot = this.activitySlot;
       const firstClear = this.islands.cleared[Math.floor(slot / 10)] === slot % 10;
       this.tourAI = tourProfile(slot, firstClear ? this.islands.losses[slot] : 0);
     }
+    this.court = this.training < 0 && this.lesson < 0 && this.demo10 < 0 && !this.versus && !this.net
+      ? createCourt(this.tourAI ? courtKinds(this.activitySlot) : this.special?.kinds ?? [])
+      : null;
     this.islandGear = islandKit(this);
     this.eq10 =
-      !this.islandGear && this.GEAR_CHESTS_ENABLED && this.training < 0 && !this.versus
+      !this.arena && !this.special && !this.islandGear && this.GEAR_CHESTS_ENABLED && this.training < 0 && !this.versus
         ? this.equip10()
         : null;
     const pool10 = this.eventPool();
@@ -1126,6 +1185,10 @@ export class Match {
   }
   opponent = () => (this.versus ? this.rival : this.soloRival);
   drawBag(role, own) {
+    if (this.arena && role.startsWith('mentor')) return (own + 1 + this.activitySlot % 5) % 6;
+    // Voyage rematches keep their mentors without advancing a regular bag.
+    if (this.special && role.startsWith('mentor'))
+      return (own + 1 + (this.special.slot + this.special.day) % 5) % 6;
     const key = 'tennis91:' + role + own;
     let b = this.draws[key];
     if (!b && !this.versus)
@@ -1155,6 +1218,8 @@ export class Match {
   }
   play(start = true) {
     if (start) {
+      this.treasure = this.activity === 'island' && !this.net && !this.versus && this.training < 0 && this.lesson < 0
+        ? startTreasure(this.activitySlot, this.islands.m1.treasure, this.doubleTreasure === this.activitySlot) : null;
       this.islandAward = null;this.m1Result=null;this.m1Deficit=0;this.m1LastFused=false;
       this.stickerSequence = new StickerSequence();
       this.stickerBubbles = [];
@@ -1206,6 +1271,7 @@ export class Match {
           : 1;
   }
   ready() {
+    if (this.court) resetCourtPoint(this.court);
     this.aim = [
       [0, 0],
       [0, 0],
@@ -1291,9 +1357,10 @@ export class Match {
     // Preserve the gym mechanic even at deuce. Scheduled extreme rounds also grant starting charge.
     if (this.ignition() === 3 || this.eventId === 4) {
       this.energy = [1, 1];
-      if (!this.tourAI) this.eventId = 4;
+      if (!this.tourAI && !this.special) this.eventId = 4;
     }
     if (this.tourAI && this.growth[0].opener != null) this.energy[0] = 4;
+    this.arena?.ready(this);
     if (
       !this.versus &&
       this.activity === 'solo' &&
@@ -1413,6 +1480,7 @@ export class Match {
       return;
     }
     if (side === 1) this.coachHint = missHint(this);
+    if (this.court) finishCourtPoint(this);
     this.lastWin = side;
     this.streak[side]++;
     this.streak[1 - side] = 0;
@@ -1435,6 +1503,7 @@ export class Match {
       // Save the deciding point even if the player closes during its celebration.
       this.record();
       this.reward = this.award10(!side);
+      this.arena = null;
     }
     this.pointSound(side, this.ball);
     if (!this.versus) this.stickerSequence.observe(this);
@@ -1516,6 +1585,10 @@ export class Match {
   }
 
   home() {
+    closeArena(this);
+    this.arena = null;
+    this.special = null;
+    this.court = null;
     if (this.growth[0]?.opener != null) this.growth[0].opener = undefined;
     if (this.practiceRival) {
       this.soloRival = this.practiceRival.previous;
@@ -1534,6 +1607,7 @@ export class Match {
     this.tourAI = null;
     this.islandGear = null;
     this.islandTrial = false;
+    this.islandSkipDrop = false;
     this.lesson = -1;
     this.activity = 'solo';
     this.activityTitle = '';
@@ -1654,7 +1728,7 @@ export class Match {
       this.disk10 = false;
     }
   }
-  frame(dt: number, dx: number, dz: number) {
+  frame(dt: number, dx: number, dz: number, camera: Pick<Match, 'x' | 'z' | 'ball'> = this) {
     if (this.mode !== 'play') return;
     this.movingX = dx;
     // Preserve active play down to 8 fps. Bound long stalls to eight physics slices.
@@ -1678,17 +1752,17 @@ export class Match {
     const k = 1 - Math.exp(-dt * (dx || dz ? 11 : 18));
     this.cx +=
       ((this.follow
-        ? this.x * 0.56 +
-          (this.ball.split && this.ball.dest
+        ? camera.x * 0.56 +
+          (camera.ball.split && camera.ball.dest
             ? 0
-            : this.ball.split
-              ? (this.ball.x + this.ball.ghost) / 2
-              : this.ball.x) *
+            : camera.ball.split
+              ? (camera.ball.x + camera.ball.ghost) / 2
+              : camera.ball.x) *
             0.045
         : 0) -
         this.cx) *
       k;
-    this.cz += ((this.follow ? (this.z - 9) * 0.42 : 0) - this.cz) * k;
+    this.cz += ((this.follow ? (camera.z - 9) * 0.42 : 0) - this.cz) * k;
   }
 
   receiveLan(
@@ -1875,6 +1949,7 @@ export class Match {
           'forecast',
           'fakeX',
           'netX',
+          'clipX',
           'ghostZ',
           'fakeTarget',
           'fakeDepth',

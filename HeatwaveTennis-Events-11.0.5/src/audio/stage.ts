@@ -135,8 +135,8 @@ export function makeCourtAudio(ctx: AudioContext) {
     play(elements[id], gain, variation(), delay, pan);
   }
 
-  // The near mic is dry and detailed. The far mic has more of the stadium
-  // reflected in the recording. Do not layer another impact under the strings.
+  // The string attack and Sound contact are pre-mixed so the two perspectives
+  // each need just one source and never drift apart during a rally.
   const hits = [
     ['hit0', 'hit2', 'hit4'],
     ['hit1', 'hit3', 'hit5'],
@@ -161,7 +161,7 @@ export function makeCourtAudio(ctx: AudioContext) {
       element(p.volleyId, 0.046, 0.12, pan);
     }
     if (power === 3) {
-      play('perfect', 0.059 * amp, variation(), 0.053, pan);
+      play('perfect', 0.122 * amp, variation(), 0.053, pan);
       play('body', 0.115 * amp, variation(0.032) * 1.17, 0, pan);
     }
     if (power === 4) {
@@ -322,8 +322,15 @@ export function makeCourtAudio(ctx: AudioContext) {
       case 'trim':
         play('pick', 0.105, variation());
         break;
+      case 'breakTile':
+        // Allow the underlying bounce to lead, and leave space for a volley.
+        play('breakTile', 0.19 * duck, variation(0.032), 0.014, n * 0.057);
+        break;
+      case 'gem':
+        play('gem', 0.25 * duck, variation(), 0, n * 0.057);
+        break;
       case 'net':
-        play('net', 0.24, variation());
+        play('net', 0.32, variation());
         break;
       case 'lightning':
         play('arc', 0.205, 0.95);

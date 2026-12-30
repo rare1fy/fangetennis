@@ -9,7 +9,7 @@ const round=(x:number)=>Math.round(x*100000)/100000;
 function fade(a:number,b:number,v:number){
  const t=Math.min(1,Math.max(0,(v-a)/(b-a)));return t*t*(3-2*t);
 }
-export function makeResultRig(id:number,win:boolean){
+export function makeResultRig(id:number,win:boolean,honor=0){
  const x0=win?centers[id]:heads[id];
  const neck=win?287:id<3?339:368;
  const base=win?440:484;
@@ -34,10 +34,14 @@ export function makeResultRig(id:number,win:boolean){
     tr.translate.push({time,x:round(x),y:round(-y)});
     tr.rotate.push({time,value:round(-rot)});
    }
-   key(1,sway*1.7,bob,sway*.37);
-   key(2,0,bob*.29,win?-sway*1.05:lag*.71+(id%2?1:-1)*exhale*1.45);
-   key(3,0,win?-lag*1.7:0,win?lag*1.73:0);
-   key(4,win?-lag:0,win?-lag*4:0,win?-lag*1.56:0);
+   // Anticipation, racket salute, then a delayed fist pump for legends.
+   const salute=win && !loop && honor>=3;
+   const lift=salute?fade(.15,.39,time)*(1-fade(.6,1.13,time))-.46*fade(0,.11,time)*(1-fade(.11,.28,time)):0;
+   const fist=salute && honor>=4?fade(.84,1.13,time)*(1-fade(1.29,1.86,time)):0;
+   key(1,sway*1.7+3*lift-4*fist,bob-6*lift-9*fist,sway*.37-.85*lift+1.26*fist);
+   key(2,0,bob*.29,win?-sway*1.05+1.6*lift-2.1*fist:lag*.71+(id%2?1:-1)*exhale*1.45);
+   key(3,0,win?-lag*1.7-12*lift:0,win?lag*1.73-5*lift:0);
+   key(4,win?-lag:0,win?-lag*4-16*fist:0,win?-lag*1.56+4.5*fist:0);
    key(5,lag*.98,tail*.9,lag*.26);
   }
   return {bones:tracks};
@@ -72,8 +76,8 @@ export function makeResultRig(id:number,win:boolean){
  slots:[{name:'art',bone:'root',attachment:'body'}],skins:[{name:'default',attachments:{art:{body:mesh}}}],
  animations:{[win?'victory':'defeat']:track(false),settle:track(true)}};
 }
-export function resultPlayer(id:number,win:boolean){
- const doc=makeResultRig(id,win);
+export function resultPlayer(id:number,win:boolean,honor=0){
+ const doc=makeResultRig(id,win,honor);
  return defeatPlayer({...doc,animations:{defeat:doc.animations[win?'victory':'defeat'],settle:doc.animations.settle}});
 }
 export function resultFrame(i:number,win:boolean,feet:number,height:number){

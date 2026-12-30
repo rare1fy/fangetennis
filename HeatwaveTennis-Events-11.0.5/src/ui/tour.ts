@@ -86,7 +86,7 @@ function rankRules(p: Paint, s: ScreenState, state: PanelState) {
   });
 }
 
-import {frameArt} from './m1Style';
+import {accountPortrait} from './m1Style';
 function profile(p: Paint, s: ScreenState, id: number, state: PanelState) {
   const t = s.tour;
   const games = t.appearances[id];
@@ -94,11 +94,10 @@ function profile(p: Paint, s: ScreenState, id: number, state: PanelState) {
   modal(p, state, 418, 756, (close) => {
     p.box(56, 418, 788, 756, '#165bd4', '#124ba9', 30);
     framedHead(p, id, s.colors[id], 289, 535, 149);
-    if(id===s.hero)frameArt(p,s.islands.m1.wear.frame,289,535,149);
     p.ink(s.names[id], 407, 504, 61, '#fff', 302, 'left');
     p.text(s.role[id] + ' · ' + seasonGames(t.games[id]), 407, 575, 35, '#fff', 322, 'left');
     p.panel(94, 668, 712, 300, 28, '#10377e');
-    ['角色分', '熟练度', '出场', '胜场', '胜率', '精准回击'].forEach((label, j) => {
+    ['角色分', '熟练度', '单打出场', '单打胜场', '单打胜率', '单打精准回击'].forEach((label, j) => {
       const x = 215 + (j % 3) * 236,
         y = 718 + Math.floor(j / 3) * 136;
       p.text(label, x, y, 32, '#b7efff', 202);
@@ -127,12 +126,12 @@ export function ranking(
   const t = s.tour;
   const days = Math.max(0, Math.ceil((t.start + soloSeasonMs - Date.now()) / 86400000));
   const detail = more
-    ? '生涯 ' + total(t.appearances) + ' 场　' + total(t.wins) + ' 胜　最长 ' + t.best + ' 拍'
+    ? '单打生涯 ' + total(t.appearances) + ' 场　' + total(t.wins) + ' 胜　最长 ' + t.best + ' 拍'
     : 'S' + (t.history.length + 1) + '  海岛赛季　剩余 ' + days + ' 天';
   const pitch = 120 + lift / 3;
   p.veil(-56, 448 - lift, 1012, 156);
   p.ink(detail, 450, 494 - lift, 43, '#fff', 770);
-  ['名次', '角色', more ? '熟练度' : '胜场', more ? '赛季出场' : '角色分'].forEach((label, j) =>
+  ['名次', '角色', more ? '熟练度' : '单打胜场', more ? '赛季单打' : '角色分'].forEach((label, j) =>
     p.ink(label, [136, 310, 517, 696][j], 567 - lift, 33, '#d5ebff'),
   );
   const order = s.names.map((_, i) => i).sort((a, b) => t.elo[b] - t.elo[a] || t.mp[b] - t.mp[a]);
@@ -159,7 +158,6 @@ export function ranking(
     medal(p, j, y);
     const size = 81 + lift * 0.16;
     framedHead(p, id, s.colors[id], 260, y - 2, size);
-    if(id===s.hero)frameArt(p,s.islands.m1.wear.frame,260,y - 2,size,true);
     p.text(s.names[id], 368, y, 39, '#0a1424', 115);
     const offset = 10 * (1 - a.t) ** 3;
     p.text(more ? t.mp[id] : t.wins[id], 517 + offset, y, 45, '#0a1424', 159);
@@ -205,7 +203,7 @@ export function stats(p: Paint, s: ScreenState, back: () => void, act: Command, 
   p.g.scale(1, 0.11);
   p.circle(0, 0, 202, '#11367a44');
   p.g.restore();
-  mark(p, 1, 450, 379 + bob, 387 * (1 - 0.34 * (1 - a) ** 3));
+  accountPortrait(p, s.identity.avatar, s.islands.m1.wear.frame, 450, 375 + bob, 326 * (1 - 0.34 * (1 - a) ** 3));
   for (let j = 0; j < 7; j++) {
     const angle = j * 2.4,
       t = p.motion ? p.now * 0.004 + j : 0;

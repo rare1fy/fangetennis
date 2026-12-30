@@ -38,7 +38,7 @@ describe("本机身份", () => {
     cleared[0] = 10;
     expect(u.avatar).toBe(0);
     expect(u.equip(1, cleared)).toBe(true);
-    for (const invalid of [0.1, -1, 2, 6])
+    for (const invalid of [0.1, -1, 2, 6, 18, 99])
       expect(u.equip(invalid, cleared)).toBe(false);
     expect(new Identity(store).avatar).toBe(1);
   });
@@ -63,6 +63,41 @@ describe("本机身份", () => {
       JSON.stringify({ name: "原球友", renamed: true, avatar: "5" }),
     );
     expect(new Identity(store).avatar).toBe(0);
+  });
+  it("每位球员三款头像，旧款按原条件开放，表情图各不重复", () => {
+    expect(avatarCatalog).toHaveLength(18);
+    for (let hero = 0; hero < 6; hero++) {
+      const faces = avatarCatalog.filter((a) => a.tile === hero);
+      expect(faces.map((a) => a.id)).toEqual([hero, hero + 6, hero + 12]);
+      expect(faces.map((a) => a.expression)).toEqual([undefined, 6 + hero, 42 + hero]);
+      const xp = Array(6).fill(0);
+      xp[hero] = 100;
+      expect(unlockedFace(hero, [], xp)).toBe(true);
+    }
+    expect(avatarCatalog.filter((a) => unlockedFace(a.id, [], []))).toHaveLength(1);
+  });
+  it.each([30, 250])("新增头像需已有该球员原款并达到熟练度 %i，旧进度可直接使用", (goal) => {
+    const store = memory(), user = new Identity(store);
+    const cleared = Array(10).fill(10);
+    for (let hero = 0; hero < 6; hero++) {
+      const face = (goal === 30 ? 6 : 12) + hero;
+      const xp = Array(6).fill(500);
+      xp[hero] = goal - 1;
+      expect(user.equip(face, cleared, xp)).toBe(false);
+      xp[hero] = goal;
+      expect(user.equip(face, [], xp)).toBe(hero === 0 || goal >= 100);
+      expect(user.equip(face, cleared, xp)).toBe(true);
+      expect(new Identity(store).avatar).toBe(face);
+    }
+  });
+  it("未通岛时先解锁基础头像，30 点不会跳档，达到 100 后可同时使用主力款", () => {
+    const xp = [0,30,0,0,0,0];
+    expect(unlockedFace(7, [], xp)).toBe(false);
+    expect(unlockedFace(7, [10], xp)).toBe(true);
+    xp[1] = 100;
+    expect(unlockedFace(1, [], xp)).toBe(true);
+    expect(unlockedFace(7, [], xp)).toBe(true);
+    expect(unlockedFace(13, [], xp)).toBe(false);
   });
   it("损坏档回退并且写入失败时保留改名次数", () => {
     const store = memory();

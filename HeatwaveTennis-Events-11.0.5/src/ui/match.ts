@@ -1,9 +1,16 @@
+import { honorTier, pendingVisit } from '../core/m3Career';
+import { tourStageName } from '../core/tourAI';
+import { voyageBoard, voyageMessage } from '../core/m2Voyage';
+import { arenaWeek } from '../core/m3Arena';
+import { claimExtra, extraAvailable } from '../core/m4Offers';
+import { offerLabel, sponsor } from '../platform/rewarded';
+import { courtBrief } from './m2Voyage';
 import {matchFace} from './profileArt';
-import {frameArt as profileFrame} from './m1Style';
 import { starGoal, starGoals } from '../core/circuit';
 import { tempo } from '../core/tempo';
 import type { PresentPlayer } from '../present/showcase';
 import { Paint, white, yellow } from './paint';
+import { gearIcon } from '../equipment/art';
 import { mark } from './bookArt';
 import { growthAt } from '../core/data';
 import { shine } from './lobby';
@@ -143,10 +150,16 @@ export function versus(p: Paint, s: ScreenState) {
   g.translate(0, 20 * (1 - caption) ** 3);
   p.rect(p.view.left, base - 194, p.view.width, bottom - base + 194,
     p.grad(0, base - 194, 0, base + 54, '#04255800', '#031d4bb0', '#031941e6'));
+  if (s.special) p.ink(courtBrief(s.special.kinds), 450, base + 8, 34, '#fff2a0', 811);
+  let heading=s.courtName;
   if (island) {
-    const earned = s.islands.m1.stars[s.activitySlot];
-    const active = goalsFor(s.activitySlot).filter((_, i) => !(earned & (1 << i)));
-    p.ink(active.length ? active.map(goal => goal.label).join('  ·  ') : '已达成三星',
+    const slot=s.activitySlot, visit=pendingVisit(s,s.hero-1);
+    const earned = s.islands.m1.stars[slot];
+    const active = goalsFor(slot).filter((_, i) => !(earned & (1 << i)));
+    const stamp=visit?.slot===slot ? visit : undefined;
+    if (stamp) heading=stamp.name+' · '+s.names[s.hero]+'回访';
+    else if (slot!==99) heading+=' · '+tourStageName(slot);
+    p.ink(stamp?.tip ?? (active.length ? active.map(goal => goal.label).join('  ·  ') : '已达成三星'),
       450, base + 8, 34, '#fff2a0', 811);
   }
   p.ink(
@@ -156,14 +169,14 @@ export function versus(p: Paint, s: ScreenState) {
         : '好友对战'
       : s.demo10 >= 0
         ? '事件试玩  ·  ' + s.events[s.demo10][0]
-        : s.courtName,
+        : heading,
     450,
-    island ? base - 66 : base - 10,
-    48,
+    island || s.special ? base - 66 : base - 10,
+    48,white,island?813:870,
   );
   g.restore();
 }
-export function matchBar(p: Paint, s: ScreenState, act: Command, mentor: () => void, leave: () => void) {
+export function matchBar(p: Paint, s: ScreenState, act: Command, leave: () => void) {
   p.shiftY(-p.edge, () => drawScore(p, s, act, leave));
   if (s.fusionPractice && s.phase !== 'point') {
     const b = s.ball;
@@ -185,7 +198,33 @@ export function matchBar(p: Paint, s: ScreenState, act: Command, mentor: () => v
     p.ink(tip, 450, y + 42, 39, white, 583);
   }
   if (s.training >= 9) return;
-  p.shiftY(p.edge, () => drawMentor(p, s, mentor));
+  p.shiftY(p.edge, () => {
+    drawMentor(p, s);
+    const events = s.islandGear?.triggers;
+    if (!events?.length || s.phase !== 'live') return;
+    // A fire return can activate all three pieces in the same recovery.
+    // Group them in one passive strip, below the court and above the mentor.
+    const last = events.length - 1, age = s.time - events[last].at;
+    if (age < 0 || age > 1.08) return;
+    let first = last;
+    while (first && events[last].at - events[first - 1].at < 0.8) first--;
+    const n = last - first + 1, w = n === 1 ? 410 : 840 / n;
+    const g = p.g;
+    g.save();
+    g.globalAlpha *= Math.min(1, (1.08 - age) / 0.18);
+    g.translate(450, s.mentorStage ? 1410 : 1507);
+    if (p.motion) g.translate(0, 17 * Math.max(0, 1 - age * 8) ** 2);
+    p.veil(-w * n / 2 - 34, -42, n * w + 68, 84);
+    for (let i = 0; i < n; i++) {
+      const event = events[first + i], x = w * (i - (n - 1) / 2);
+      gearIcon(p, event.id, x - w / 2 + 22, -33, 66);
+      if (n === 3) {
+        p.ink(event.action, x + 36, -18, 31, white, 170);
+        p.ink(event.benefit, x + 36, 16, 31, yellow, 170);
+      } else p.ink(event.action + ' · ' + event.benefit, x + 37, -1, 34, yellow, 286);
+    }
+    g.restore();
+  });
 }
 function drawScore(p: Paint, s: ScreenState, act: Command, leave: () => void) {
   if (s.training >= 9) {
@@ -237,7 +276,11 @@ function drawScore(p: Paint, s: ScreenState, act: Command, leave: () => void) {
       ready = s.energy[k] >= 4,
       dx = k ? 466 : 286;
     matchFace(p,id,k?685:215,91,114,false);
-    if(!k) profileFrame(p,s.islands.m1.wear.frame,215,91,112,true);
+    if(s.hero===s.opponent()) {
+      const x=k?718:180;
+      p.panel(x-23,109,46,39,11,k?'#df3f25':'#0084d3','#051636',3);
+      p.ink(k?'对':'我',x,127,29,white,37);
+    }
     const elapsed = (s.finalPoint ? tempo.finalPoint : tempo.point) - s.delay;
     const pop =
       p.motion && s.phase === 'point' && s.lastWin === k && elapsed < 0.39
@@ -245,23 +288,31 @@ function drawScore(p: Paint, s: ScreenState, act: Command, leave: () => void) {
         : 0;
     p.ink(s.score[k], k ? 546 : 354, 83, 78 + pop * 27, pop ? yellow : white, 128);
     for (let j = 0; j < 4; j++) {
-      const x = dx + j * 38,
+      const x = dx + (k ? 3-j : j) * 38,
         fill = Math.min(1, Math.max(0, s.energy[k] - j));
       p.panel(x, 126, 35, 22, 6, '#294875', '#021231', 3);
-      if (fill) p.panel(x + 1, 127, 33 * fill, 19, 3, ready ? yellow : k ? '#ff5a57' : '#4beaff');
+      if (fill) p.panel(x + 1 + (k ? 33*(1-fill) : 0), 127, 33 * fill, 19, 3, ready ? yellow : k ? '#ff5a57' : '#4beaff');
     }
     if (ready) {
       mark(p, 5, k ? 626 : 274, 129, p.motion ? 50 + 5 * Math.sin(p.now * 0.013) : 50);
-      shine(p, dx + (p.motion ? (p.now * 0.22) % 167 : 66), 129, 13);
+      const flare = p.motion ? (p.now * .22) % 149 : 66;
+      shine(p, dx + (k ? 149-flare : flare), 129, 13);
     }
   }
   p.g.restore();
-  if (!s.finalPoint && Math.max(...s.score) >= s.finishLine && s.score[0] !== s.score[1]) {
-    p.veil(597, 172, 338, 58);
-    p.ink(s.score[0] > s.score[1] ? '我方赛点' : '对手赛点', 766, 200, 36, yellow, 201);
+  if (!s.finalPoint && Math.max(...s.score) >= s.finishLine) {
+    if (s.score[0] !== s.score[1]) {
+      p.veil(597, 172, 338, 58);
+      p.ink(s.score[0] > s.score[1] ? '我方赛点' : '对手赛点', 766, 200, 36, yellow, 201);
+    } else if (!s.net && (s.activity === 'island' || s.activity === 'arena')) {
+      // Keep the rule visible after the brief serve caption disappears.
+      p.veil(597, 172, 338, 58);
+      p.ink(s.target <= 5 ? '一球决胜' : '平分 · 领先 2 分胜', 747, 200, 34, yellow, 260);
+    }
   }
 }
-function drawMentor(p: Paint, s: ScreenState, mentor: () => void) {
+function drawMentor(p: Paint, s: ScreenState) {
+  if (s.mentorStage === 0) return;
   if(s.activity==='island'&&s.growth[0].opener!=null){
     p.veil(167,181,566,60);
     p.ink(s.names[s.growth[0].opener]+'助阵 · 首击融合',450,211,33,yellow,411);
@@ -274,8 +325,9 @@ function drawMentor(p: Paint, s: ScreenState, mentor: () => void) {
   const d = s.growth[0],
     id = d.perks[0],
     flow = d.flow > 0;
-  const cy = p.hit(253, 1466, 394, 116, mentor) ? 1478 : 1472;
-  p.keyFace(258, cy, 384, 100, flow ? '#056888' : '#1558a1', '#08224b', '#041731', cy === 1478);
+  // Passive HUD. A gesture beginning here must always belong to the stick.
+  const cy = 1472;
+  p.panel(258, cy, 384, 94, 42, flow ? '#074063ed' : '#071f49ed', '#85bde9', 4);
   if (d.level) matchFace(p,id,334,cy+47,85,false);
   else mark(p, 45, 337, cy + 44, 83);
   p.ink(flow ? '心流' : d.level === 2 ? '合体' : '导师', 437, cy + 43, 37, flow ? yellow : white);
@@ -287,7 +339,7 @@ function drawMentor(p: Paint, s: ScreenState, mentor: () => void) {
     const amount = Math.min(1, Math.max(0, q * 3 - j));
     if (amount) p.panel(495 + 45 * j, cy + 29, 37 * amount, 32, 5, flow ? '#63fffc' : '#a7ed0f');
   }
-  if (d.level === 1)
+  if (d.level === 1 && s.mentorStage === 2)
     p.panel(392, cy + 73, Math.min(210, (210 * (s.rating[0] - prev)) / (target - prev)), 6, 3, yellow);
 }
 
@@ -399,7 +451,7 @@ export function podium(p: Paint, s: ScreenState, act: Command, present?: Present
   if(win)confetti(p,animTime);
   if(sheet){
    const {x,y,size}=resultFrame(i,win,feet-lift,height);
-   if(present&&!details)present(i,'Portrait',animTime,x,y-1142,sheet,size,!win);
+   if(present&&!details)present(i,'Portrait',animTime,x,y-1142,sheet,size,!win,win && p.motion ? honorTier(s.circuit.xp[i]) : 0);
    else g.drawImage(sheet,i%3*724,0,724,724,450+x-size*.5,y-size,size,size);
   }else p.athlete(i,450,feet-lift,height);
   p.shiftY(-p.edge, () => resultCrest(p, win, t));
@@ -433,12 +485,40 @@ export function podium(p: Paint, s: ScreenState, act: Command, present?: Present
     p.ink(value, x + 79, y + 107 + 17 * (1 - amount), 45, white, 74);
     g.restore();
   }
-  p.ink(s.reward || (s.net ? '好友对战 · 本场不计分' : '本场不计分'), 450, y + 185, 34, '#ffea92', 779);
+  const bonus = s.special?.kind === 'encounter' && win
+    ? (s.islands.offers.extra === s.special.slot ? '已追加冠军网球 +' + s.special.balls : sponsor.message) : '';
+  const advice = s.activity === 'arena' && !win && s.coachHint ? '最后一球 · ' + s.coachHint : '';
+  p.ink(advice || bonus || s.reward || (s.net ? '好友对战 · 本场不计分' : '本场不计分'), 450, y + 185, 34, '#ffea92', 779);
   if (unlock) {
-    const nextStop = /^下一站/.test(s.milestone);
-    p.ink(s.milestone, 450, 1020 + p.edge * 0.39, 32, nextStop ? '#cfdef5' : '#ffefae', 751);
+    const milestone = s.special ? voyageMessage(s.special, win, s.islands.voyage) : s.milestone;
+    const nextStop = /^下一站/.test(milestone);
+    p.ink(milestone, 450, 1020 + p.edge * 0.39, 32, nextStop ? '#cfdef5' : '#ffefae', 751);
   }
   const footer = 1422 + p.edge * 0.72;
+  if (s.activity === 'arena') {
+    const { phase, week } = s.islands.arena;
+    const expired = (phase === 'pick' || phase === 'loss') && arenaWeek() > week;
+    const label = expired ? '已跨周 · 返回擂台' : phase === 'pick' ? '挑选能力' : '返回擂台';
+    p.button(112, footer, 676, 133, label, () => act('sea'), 'gold', 54);
+    return;
+  }
+  if (s.special) {
+    const extra = !s.islandDirty && extraAvailable(s) && offerLabel(s, 'extra');
+    if (extra) {
+      const slot = s.special.slot;
+      p.button(37, footer, 319, 133, sponsor.busy ? extra : extra + ' +' + s.special.balls, () => {
+        if (t >= 1360 && !sponsor.busy) void sponsor.run('extra', () => claimExtra(s, slot));
+      }, 'aqua', 37);
+      p.button(382, footer, 481, 133, '返回海图', () => act('sea'), 'gold', 54);
+      return;
+    }
+    const nextCard = voyageBoard(s.islands)[s.special.kind];
+    const again = nextCard?.slot === s.special.slot;
+    if (again) p.button(37, footer, 319, 133, '返回海图', () => act('sea'), 'blue', 46);
+    p.button(again ? 382 : 112, footer, again ? 481 : 676, 133, again ? (nextCard.claimed ? '再练一场' : '再来一场') : '返回海图',
+      () => act(again ? 'rematch' : 'sea'), 'gold', 54);
+    return;
+  }
   p.button(37, footer, 272, 133, s.demo10 >= 0 ? '换事件' : '大厅', () => act('home'), 'blue', 53);
   const advance = win && s.activity === 'journey' && s.activitySlot < 5;
   const next =

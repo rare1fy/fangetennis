@@ -105,9 +105,9 @@ function gem(
   b.piece(g, c, x, y, z, [0, 0, a]);
 }
 
-function grip(b: Parts, i: number) {
-  const c = grips[i],
-    a = accents[i];
+function grip(b: Parts, i: number, tide = false) {
+  const c = tide ? 0x133978 : grips[i],
+    a = tide ? gold : accents[i];
   b.lathe(
     c,
     [
@@ -161,6 +161,7 @@ function grip(b: Parts, i: number) {
     18,
   );
   b.disk(i === 3 ? red : i === 7 ? sky : cream, 0, 91, 0, 14.4, 4, 14.4, 16);
+  if (tide) return;
   for (const s of [-1, 1]) {
     const d = [0x64931c, 0x66309e, black, black, black, 0x2365c6, 0x087752, black, 0xcc192b, 0x996cce][i];
     rod(b, d, [0, 101, 0], [s * 48, 199, 0], 7, 9, 12);
@@ -636,6 +637,30 @@ function stars(b: Parts) {
   });
 }
 const themes = [banana, specter, volcanic, magnet, thunder, frost, clown, gravity, phoenix, stars];
+function tideFrame(b: Parts) {
+  rim(b, 0x1263c6, 0, tau, 17);
+  sides(b, () => {
+    b.local(0, 0, 9, [0, 0, 0], () => rim(b, 0x0cdfff, 0, tau, 12));
+    b.local(0, 0, 18, [0, 0, 0], () => rim(b, 0xa4ffff, -1.22, 1.22, 4, 1, 22));
+    gem(b, gold, 0, 439, 26, 28, 13, 0, 4, 16);
+    gem(b, 0x1873da, 0, 439, 16, 18, 10, 0, 4, 23);
+  });
+  for (const sign of [-1, 1]) {
+    b.local(0, 0, 0, [0, sign < 0 ? Math.PI : 0, 0], () => {
+      plume(b, 0x10bcfc, [[48,194,5],[106,237,17],[134,294,10],[129,319,0]], 12);
+      plume(b, 0x87faff, [[72,205,0],[116,233,10],[147,272,0]], 7);
+      plume(b, gold, [[0,111,12],[44,143,10],[65,184,12],[80,216,9]], 13);
+      gem(b, gold, 78, 212, 18, 34, 23, -.46);
+      gem(b, sun, 78, 214, 9, 22, 25, -.46);
+    });
+  }
+  rod(b, gold, [0,94,0], [0,185,0], 16, 9);
+  sides(b, () => {
+    gem(b, gold, 0, 188, 25, 40, 17, 0, 4, 15);
+    gem(b, sun, 0, 188, 12, 31, 14, 0, 4, 22);
+  });
+  sides(b, () => gem(b, 0x21effc, 0, 119, 13, 18, 11, 0, 4, 12));
+}
 function islandFinish(b: Parts, skin: string) {
   if (skin === 'skin-0') {
     for (const s of [-1, 1])
@@ -694,9 +719,10 @@ function islandFinish(b: Parts, skin: string) {
 }
 export function racketModel(theme: number, skin?: string) {
   const b = new Parts();
-  grip(b, theme);
+  grip(b, theme, skin === 'racket-tide');
   strings(b, theme);
-  if (skin !== 'skin-2' && skin !== 'skin-3') themes[theme](b);
+  if (skin === 'racket-tide') tideFrame(b);
+  else if (skin !== 'skin-2' && skin !== 'skin-3') themes[theme](b);
   if (skin) islandFinish(b, skin);
   const mat = new T.ShaderMaterial({
     side: T.DoubleSide,

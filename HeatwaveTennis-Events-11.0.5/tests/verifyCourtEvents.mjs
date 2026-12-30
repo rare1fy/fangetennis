@@ -42,7 +42,7 @@ window.show=(index)=>{
  const fx=createEffects(g,ctx,art,court.project);
  court.render(g,16,()=>{});
  ctx.drawImage(renderer.domElement,0,0);ctx.save();ctx.scale(.6,.6);fx(0,0);
- matchBar(new Paint(ctx,art,null,g.time*1000),g,()=>{},()=>{},()=>{});ctx.restore();
+ matchBar(new Paint(ctx,art,null,g.time*1000),g,()=>{},()=>{});ctx.restore();
  const mesh=scene.getObjectByName('Court event');
  if(!mesh.visible||mesh.geometry.drawRange.count>1800||renderer.getContext().getError()!==0)throw Error('render '+id);
  sc.drawImage(canvas,index%5*270,Math.floor(index/5)*480,270,480);

@@ -1,3 +1,4 @@
+import { borrowedGear } from '../core/m4Offers';
 import { drawRibbon } from '../chests/ribbon';
 import { spark } from '../ui/bookArt';
 import { ui, icon, itemBox } from '../ui/m1Style';
@@ -9,6 +10,7 @@ import {
   gearSets,
   gearSet,
   gearEffects,
+  itemTechnique,
   gearTier,
   setLoadout,
   wearLoadout,
@@ -180,6 +182,8 @@ export class GearShowcase {
     const group = active ? slots.map((i) => (gearSet(i) === set ? i : -1)) : setLoadout(s, s.hero, set, id);
     const n = group.filter((i) => i >= 0).length,
       single = n === 1 || wish;
+    const liveCount = active && s.islands.offers.loan?.hero === s.hero
+      ? borrowedGear(s).filter(i => gearSet(i) === set).length : n;
     const ids = single ? [id] : group.filter((i) => i >= 0);
     const worn = ids.every((i) => gearOwner(s, i) === s.hero);
     const owners = Array.from(new Set(ids.map((i) => gearOwner(s, i)).filter((i) => i >= 0 && i !== s.hero)));
@@ -215,7 +219,7 @@ export class GearShowcase {
     const title = wish
       ? '心愿达成！'
       : active
-        ? '套装激活！'
+        ? (liveCount === n ? '套装激活！' : '常驻套装')
         : single
           ? '获得装备！'
           : n === 3
@@ -247,7 +251,7 @@ export class GearShowcase {
     if (single) {
       const prev = slots[id % 3];
       p.veil(0, 800, 900, 397);
-      gearCell(p, prev, 307, 925);
+      gearCell(p, prev, 307, 925, false);
       p.ink('→', 450, 925, ui.title, yellow);
       gearCell(p, id, 593, 925, true);
       p.ink(
@@ -265,20 +269,25 @@ export class GearShowcase {
         ice,
         780,
       );
+      p.ink(itemTechnique(id), 450, 1216, 34, yellow, 785);
       p.ink(
         n >= 2 ? '同套已收集 ' + n + '/3 · 可在装备页搭配' : '同套两件即可激活特殊效果',
         450,
-        1260,
+        1280,
         ui.note,
         white,
       );
     } else {
       group.forEach((i, j) => {
         const cx = 450 + (j - 1) * 244;
-        gearCell(p, i, cx, 890);
+        gearCell(p, i, cx, 890, false);
         if (active && i >= 0) icon(p, 'sys', 7, cx + 51, 940, 47);
       });
       court(p, set, n, p.motion ? t : 1370);
+      if (liveCount !== n) {
+        const note = liveCount >= 2 ? '按 ' + liveCount + ' 件生效' : '套装暂不生效';
+        p.ink('试用期间 · 道馆' + note, 450, 1406, ui.body, yellow, 720);
+      }
     }
     g.restore();
     const equip = () => {

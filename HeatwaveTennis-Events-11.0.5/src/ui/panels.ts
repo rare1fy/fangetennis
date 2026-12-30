@@ -90,10 +90,10 @@ function choices(
   });
 }
 
-function confirmExit(p: Paint, state: PanelState, act: Command) {
+function confirmExit(p: Paint, state: PanelState, act: Command, arena: boolean) {
   const cancel = () => { state.popup = null; };
   // Match the court's exit dialog, including the order of the two actions.
-  dialog(p, '退出比赛？', '退出后，本场比赛无法继续', 3, '退出比赛', () => {
+  dialog(p, '退出比赛？', arena ? '退赛算负，暂停可保留当前比分' : '退出后，本场比赛无法继续', 3, '退出比赛', () => {
     cancel();
     act('home');
   }, cancel, p.now - state.popupAt);
@@ -145,7 +145,9 @@ export function settings(
     settingsLink(p, 566 - lift * 0.6, -1, '球场事件', () => open('events')),
   );
   p.shift(-60 * p.entry(80), 0, () =>
-    settingsLink(p, 714 - lift * 0.34, live ? 3 : 1, live ? '导师席' : '我的战绩', () => open(live ? 'mentor' : 'stats')),
+    live && s.mentorStage === 0
+      ? p.ink('通关熔岩岛后，导师在雷霆岛等你', 450, 714 - lift * 0.34, 37, '#ffe875', 760)
+      : settingsLink(p, 714 - lift * 0.34, live ? 3 : 1, live ? '导师席' : '我的战绩', () => open(live ? 'mentor' : 'stats')),
   );
   const extra = p.edge * 0.22;
   p.veil(-116, 850 - extra, 1132, 528 + extra * 4.7);
@@ -165,12 +167,12 @@ export function settings(
   choices(p, state, 'motion', motionY, ['完整', '精简'], s.motionOK ? 0 : 1, () => act('pref', 'motion'));
   if (live) footer(p, '退出比赛', () => showPopup(p, state, 'exit'), '继续比赛', back, true);
   else p.button(42, 1408 + p.edge, 816, 132, '返回大厅', back, 'gold', 64);
-  if (state.popup === 'exit') confirmExit(p, state, act);
+  if (state.popup === 'exit') confirmExit(p, state, act, s.activity === 'arena');
 }
 
 import { shatterThreshold } from '../core/data';
 const awakening = [
-  '对手灼伤达 20% 时三连完美，震退提高 25%，每分一次。',
+  '对手移速降低达 20% 时三连完美，震退提高 25%，每分一次。',
   '双连完美或扑救，二段加速并加快回中。',
   '双连完美，落地逆向滑切。',
   '双连完美，反弧后折返。',
@@ -187,15 +189,15 @@ function matchTips(p: Paint, s: ScreenState, state: PanelState) {
     ['回击与充能', '站稳 0.12 秒更易完美回击，四连完美回半格能量。'],
     [
       '决燃',
-      s.target === 3
-        ? '三分教学局不触发决燃。'
+      s.target <= 3
+        ? '短局不触发决燃。'
         : s.target === 5
           ? '累计 4 分开启，6 分提速，4 平后双方带一格能量。'
           : s.target === 7
             ? '累计 7 分开启，10 分提速，6 平后双方带一格能量。'
             : '累计 12 分开启，18 分提速，10 平后双方带一格能量。',
     ],
-    ['灼伤', '跨分保留。赤焰上限 25%，火导师 12.5%。完美免新增，格挡时新增减半。'],
+    ['移速降低', '整场累积。赤焰上限 25%，火导师 12.5%。完美免新增，格挡时新增减半。'],
   ];
   modal(p, state, 233, 1120, (close) => {
     shell(p, 56, 233, 788, 1120, '临场提示');
@@ -238,7 +240,9 @@ export function mentorPanel(
   p.g.translate(0, -rise);
   p.ink(mentor == null ? '等待导师入席' : s.names[mentor] + '指导中', 184, 230, 43, '#fff', 316);
   p.ink(
-    mentor == null
+    (s.activity === 'island' || s.activity === 'encounter') && d.level < 2
+      ? !d.level ? '打完首分拜师' : s.mentorStage === 1 ? '雷霆岛第 5 关学合体' : '打完两分合体'
+      : mentor == null
       ? s.target <= 5
         ? '第 2 分拜师'
         : s.target === 7

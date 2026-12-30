@@ -1,11 +1,13 @@
 import * as T from 'three';
 import { createVinyl } from './Vinyl42.mjs';
 import type { Athlete } from './athletes';
+import { batchCourtParts } from './courtParts';
 
 export const unit = 3.5;
-export function athlete(id: number) {
+export function athlete(id: number, opaque = true, software = false, shareLayers = false) {
   const model = new T.Group() as Athlete;
-  const rig = createVinyl(T, id, { court: true });
+  const rig = createVinyl(T, id, { court: true, sharedInk: shareLayers || (!opaque && software) });
+  if (opaque) batchCourtParts(rig.root);
   model.userData.number = id;
   model.name = 'Vinyl42_' + id;
   model.add(rig.root);

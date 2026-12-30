@@ -202,24 +202,32 @@ it("ice expires, lucky alternate shots do not stack, gravity is monotone through
   for (let i = 0; i < 5; i++) expect(b.hit().gearKind).toBeUndefined();
   expect([0, 1, 2, 7, 10]).toContain(b.hit().gearKind);
   b.g.round++;
-  b.g.score = [0, 3];
+  b.g.score = [0, b.g.finishLine];
   expect(b.hit().gearKind).toBeDefined();
   b.g.time += 5;
   expect(b.hit().gearKind).toBeUndefined();
   const c = rally(7);
   for (let i = 0; i < 3; i++) c.hit(2);
-  const slow = c.hit();
-  expect(gearFlight(slow, 0.6, 0.5)).toBe(0.5);
-  expect(gearFlight(slow, 1, 0.5)).toBe(1);
-  for (let i = 1; i <= 100; i++)
-    expect(gearFlight(slow, i / 100, 0.5)).toBeGreaterThanOrEqual(
-      gearFlight(slow, (i - 1) / 100, 0.5),
-    );
+  const jet = c.hit();
+  for (const net of [0.25, 0.5, 0.7]) {
+    let prev = 0, speed = 1;
+    for (let i = 1; i <= 100; i++) {
+      const ratio = gearFlight(jet, i / 100, net);
+      const delta = (ratio - prev) * 100;
+      expect(delta).toBeGreaterThanOrEqual(speed - 1e-8);
+      prev = ratio;
+      speed = delta;
+      if (i / 100 <= net) expect(ratio).toBe(i / 100);
+      if (ratio >= 1) break;
+    }
+    expect(prev).toBeGreaterThanOrEqual(1);
+    expect(speed).toBeGreaterThan(1);
+  }
 });
 
 it("phoenix rescue is once per match, star copies the next eligible perfect return only", () => {
   const a = rally(8);
-  a.g.score = [0, 3];
+  a.g.score = [0, a.g.finishLine];
   expect(a.k.move(a.g)).toBe(1.04);
   a.g.score = [0, a.g.finishLine];
   expect(a.k.trySave(a.g, 0.8)).toBe("凤凰扑救");
@@ -286,13 +294,11 @@ it("limits ice slips, avoids consecutive identical lucky shots, and bounds gravi
   for (const full of [false, true]) {
     const gravity = rally(7, full);
     for (let i = 0; i < 3; i++) gravity.hit(2);
-    const hold = gravity.hit();
-    expect(hold.gearHold).toBe(full ? 0.18 : 0.075);
-    expect(gearFlight(hold, 0.5 + hold.gearHold - 0.001, 0.5)).toBe(0.5);
-    expect(gearFlight(hold, 0.5 + hold.gearHold + 0.001, 0.5)).toBeGreaterThan(
-      0.5,
-    );
-    expect(gearFlight(hold, 1, 0.5)).toBe(1);
+    const jet = gravity.hit();
+    expect(jet.gearJet).toBe(full ? 0.38 : 0.22);
+    expect(gearFlight(jet, 0.5, 0.5)).toBe(0.5);
+    expect(gearFlight(jet, 0.7, 0.5)).toBeCloseTo(0.7 + jet.gearJet * 0.135);
+
   }
 });
 
@@ -309,7 +315,11 @@ it("checks movement and rescue limits when only the first two parts are active",
   k.step(g, 1, 1);
   expect(g.x).toBe(0.32);
   const fire = rally(8, false);
+  fire.g.score = [0, 0];
+  expect(fire.k.move(fire.g)).toBe(fire.k.pace);
   fire.g.score = [0, 1];
+  expect(fire.k.move(fire.g)).toBeCloseTo(fire.k.pace * 1.04);
+  fire.g.target = 3;
   expect(fire.k.move(fire.g)).toBe(fire.k.pace);
   fire.g.score = [0, 2];
   expect(fire.k.move(fire.g)).toBeCloseTo(fire.k.pace * 1.04);

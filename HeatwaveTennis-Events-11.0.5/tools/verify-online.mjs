@@ -133,7 +133,7 @@ try {
   assert.ok([...names].every(key=>index.has(key)), 'Asset missing from release');
   const atlases = [...names].filter((name) => !name.endsWith('.wav'));
   const bgms = [...names].filter((name) => name.endsWith('.wav'));
-  assert.equal(atlases.length, 36, 'The first island needs 36 external atlases');
+  assert.equal(atlases.length, 37, 'Expected first island and M3 album button without the medal sheet');
   assert.equal(bgms.length, 3, 'Expected 3 external BGM loops');
   assert.ok(atlases.reduce((bytes, name) => bytes + index.get(name), 0) < 12_000_000, 'Lobby atlas budget exceeded');
   assert.ok(bgms.reduce((bytes, name) => bytes + index.get(name), 0) < 1_100_000, 'BGM asset budget exceeded');
@@ -161,6 +161,8 @@ try {
   await a.until(a.code);
   assert.ok(a.url.endsWith('/?join=' + a.code));
   console.log('First client created a room, verified invite URL and web build.');
+  // The guest has earned the first recruit. Keep the host on a fresh account.
+  await b.page.addInitScript(() => localStorage.setItem('tennis.island-tour.1', JSON.stringify({cleared:[3]})));
   await b.visit(a.url);
   await b.until('加入房间');
   await b.until(a.code);

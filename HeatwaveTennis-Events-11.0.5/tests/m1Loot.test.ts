@@ -189,7 +189,7 @@ describe("M1 treasure transactions", () => {
     expect(validSlots(slots)).toBe(false);
     expect(validSlots(slots, [80, 60, 66])).toBe(false);
     expect(validSlots(slots.map(baseSticker))).toBe(true);
-    g.islands.m1.stickers = [80, 60, 66, 48];
+    g.islands.m1.stickers = [80, 60, 66, 48, 47];
     g.saveIsland();
     g.stickerSlots = slots;
     saveStickers(g);

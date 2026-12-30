@@ -40,7 +40,7 @@ it('ships distinct mono PCM takes with immediate court and menu attacks', () => 
     expect(peak, file).toBeLessThan(29500);
     expect(Math.abs(pcm[0])).toBeLessThan(2);
     expect(Math.abs(pcm[pcm.length - 1])).toBeLessThan(2);
-    if (/^(hit|bounce|serve|tap|ready|step)/.test(file)) {
+    if (/^(hit|bounce|serve|tap|ready|step|breakTile|gem|net|perfect)/.test(file)) {
       const attack = pcm.findIndex((v) => Math.abs(v) >= 0.1 * peak);
       expect(attack, file).toBeGreaterThanOrEqual(0);
       expect(attack / 24, file).toBeLessThan(4);
@@ -115,6 +115,8 @@ it('plays every take on a sample-only host and stops scheduled cues on mute', as
       'target',
       'reveal',
       'trim',
+      'breakTile',
+      'gem',
       'net',
       'lightning',
       'frost',
@@ -537,7 +539,8 @@ it('lands a charging dive on the simulated ground contact and separates the poin
     game.frame(1 / 60, 0, 0);
   }
   expect(count('land')).toBe(1);
-  expect(game.ball.realAge).toBeGreaterThan(0.45);
+  expect(game.ball.realAge).toBeCloseTo(game.ball.stop + game.ball.age, 8);
+  expect(game.ball.age).toBeLessThan(0.222 + 1 / 60);
   game.score = [10, 8];
   game.won(0);
   expect(count('point')).toBe(1);

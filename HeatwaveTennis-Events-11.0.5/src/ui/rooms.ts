@@ -1,3 +1,4 @@
+import { canField } from '../core/m3Career';
 import { Paint, white, yellow } from './paint';
 import { mark, phase } from './bookArt';
 import { settle } from './navigationMotion';
@@ -82,7 +83,11 @@ export function roomScreen(
     const slide = 1 - phase(p, p.elapsed, 320);
     p.avatar(i, 450 - avatar / 2, 387 - lift - avatar + Math.sin(t * 0.005) * 4 + 27 * slide ** 3, avatar);
     p.shiftY(-lift, () => {
-      arrows(p, s, act, 295, 297);
+      if(s.circuit.xp.some((_,id)=>id!==i && canField(s,id))) arrows(p, s, act, 295, 297);
+      else {
+        p.ink('主线第 3 关',737,249,33,white,268);
+        p.ink('雷影加入',737,299,38,'#ffed87',226);
+      }
       p.veil(228, 377, 444, 76);
       p.ink(s.names[i], 389, 415, 44, white, 142);
       p.panel(476, 391, 104, 49, 10, s.colors[i]);

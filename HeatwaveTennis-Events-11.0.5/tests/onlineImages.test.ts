@@ -38,22 +38,45 @@ function screen(images: Awaited<ReturnType<typeof load>>) {
 
 it('keeps the first island, menus and every playable result sheet ready without decoding later trophies', async () => {
   const images = await load();
-  expect(read).toHaveBeenCalledTimes(37);
+  expect(read).toHaveBeenCalledTimes(38);
   for (const key of [
-    'm1Cup0', 'm1Horizon0', 'm1Master', 'm1Sail', 'm1Gallery', 'm1Elite',
+    'albumNav', 'm1Cup0', 'm1Horizon0', 'm1Master', 'm1Sail', 'm1Gallery', 'm1Elite',
     'm1CelebrationSun', 'm1CelebrationSea', 'm1RestSun', 'm1RestSea',
   ]) expect(images[key]).toBeDefined();
   const { brush } = screen(images);
   stageCard(brush, new Match(), 0, 0, vi.fn(), vi.fn(), 0);
-  expect(read).toHaveBeenCalledTimes(37);
+  expect(read).toHaveBeenCalledTimes(38);
   expect(read.mock.calls.some(([url]) => /m1(?:Cup[1-5]|Horizon[1-5]|Grand)/.test(url))).toBe(false);
+});
+
+it('defers the medal sheet until the album or a legendary player is shown',async()=>{
+  const images=await load();
+  read.mockClear();
+  expect(images.m3Honors).toBeUndefined();
+  expect(images.m3Honors).toBeUndefined();
+  await vi.waitFor(()=>expect(images.m3Honors).toBeDefined());
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith(expect.stringContaining('m3Honors'));
+});
+
+it('loads the reunion rewards on demand without reloading the lobby icon',async()=>{
+  const images=await load();
+  read.mockClear();
+  expect(images.albumNav).toBeDefined();
+  expect(images.m3Tide).toBeUndefined();
+  await vi.waitFor(()=>expect(images.m3Tide).toBeDefined());
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith(expect.stringContaining('m3Tide'));
 });
 
 it('leaves the embedded build eager', async () => {
   const images = await load(false);
-  expect(read).toHaveBeenCalledTimes(48);
+  expect(read).toHaveBeenCalledTimes(54);
+  expect(images.stickerCase).toBeDefined();
+  expect(images.voyageScenes).toBeDefined();
   expect(images.m1Horizon3).toBeDefined();
   expect(images.m1Grand).toBeDefined();
+  expect(images.m3Coconut).toBeDefined();
 });
 
 it('warms only the selected gym and deduplicates redraws, including the final elite gym', async () => {
@@ -71,7 +94,8 @@ it('warms only the selected gym and deduplicates redraws, including the final el
   s.islands.cleared.fill(10);
   s.islands.cleared[9] = 9;
   card(9);
-  expect(read).toHaveBeenCalledTimes(4);
+  expect(read).toHaveBeenCalledTimes(5);
+  expect(read).toHaveBeenCalledWith(expect.stringContaining('m3Coconut'));
   expect(read).toHaveBeenCalledWith(expect.stringContaining('m1Horizon3'));
   expect(read).toHaveBeenCalledWith(expect.stringContaining('m1Grand'));
 });

@@ -1,3 +1,4 @@
+import { canField, selectedHeroKey } from '../core/m3Career';
 import { openSocket, roomURL } from '../platform/socket';
 import { loadLooks, selectedLook } from '../present/looks';
 import { rollSoloSeason } from '../core/progress';
@@ -109,9 +110,28 @@ export function profileClient(game: Match, store: SaveStore, reset: () => void) 
   function apply(s: Save) {
     const [target, level, guided] = s.rules;
     const circuit = progressFrom(s.circuit, game.islands.cleared[0]);
-    const tour = { ...game.tour, ...s.tour, mp: circuit.xp.slice() };
+    // Cloud reads and local undo share this path. Only compare counters from
+    // the incoming snapshot, using the same bound as the profile service.
+    const count = (v: number) => Number.isSafeInteger(v) && v >= 0 && v <= 1e13 ? v : 0;
+    const vector = (values: number[]) =>
+      Array.from({ length: 6 }, (_, i) => count(Array.isArray(values) ? values[i] : 0));
+    const t = s.tour;
+    const games = vector(t.games), wins = vector(t.wins);
+    const appearances = vector(t.appearances).map((n, i) => Math.max(n, games[i], wins[i]));
+    circuit.xp = vector(t.mp).map((n, i) => Math.max(n, circuit.xp[i]));
+    // Keep device-only fields such as island receipts out of imported data.
+    // Recover lifetime appearances before season rollover clears games.
+    const tour = {
+      ...game.tour,
+      soloScore: t.soloScore == null ? undefined : count(t.soloScore),
+      elo: vector(t.elo), games, wins, appearances, perfect: vector(t.perfect), mp: circuit.xp.slice(),
+      start: count(t.start), best: count(t.best),
+      history: Array.isArray(t.history) ? t.history.map(count) : [],
+    };
     rollSoloSeason(tour, Date.now());
+    const hero = canField({islands:game.islands, tour, circuit}, s.hero) ? s.hero : 0;
     const entries = Object.entries({
+      [selectedHeroKey]: hero,
       'tennis.rules.2': s.rules,
       [circuitKey]: circuit,
       tour10: tour,
@@ -139,13 +159,13 @@ export function profileClient(game: Match, store: SaveStore, reset: () => void) 
       }
       throw Error(restored ? '本机写入失败，进度未切换' : '写入失败，请检查空间并恢复本机备份');
     }
-    game.hero = s.hero;
     game.guided = guided;
     game.selectedTarget = target;
     game.selectedDifficulty = level;
     game.circuit = circuit;
     game.courtId = circuit.venue;
     Object.assign(game.tour, tour);
+    game.hero = hero;
     game.records = s.records;
     loadLooks(store);
     reset();

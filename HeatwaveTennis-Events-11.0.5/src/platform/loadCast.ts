@@ -2,13 +2,14 @@ import { installWardrobe } from '../present/detail';
 import { selectedLook } from '../present/looks';
 import { readJersey } from './jerseys';
 import { mini } from './mini';
-import { fetchAsset, loadPack } from './stream';
+import { fetchAsset, loadPack, readPackBytes } from './stream';
 import { installCast } from '../present/cast';
 import data from '../assets/cast.txt?raw';
 import kits from '../assets/kits.png';
 
 async function fullMesh(path: string, id: number) {
   if (mini) {
+    if (path.endsWith('.bin')) return new Uint8Array(await readPackBytes(path));
     await loadPack(path);
     const packed = (globalThis as typeof globalThis & { __tennisFull?: string[] }).__tennisFull?.[id];
     if (!packed) throw Error('缺少高清模型 ' + id);

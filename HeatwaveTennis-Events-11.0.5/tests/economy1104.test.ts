@@ -1,3 +1,4 @@
+import { openWhenReady } from './chestClock';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Match } from '../src/core/match';
 import { circuitKey, hasVenue, seasonDay, settleCircuit } from '../src/core/circuit';
@@ -184,9 +185,10 @@ describe('11.0.4 free route and old receipts', () => {
   it('charges the listed price for every standard item and sticker pack, never for an owned item', () => {
     const { load } = fixture();
     let g = load();
-    g.islands = tourFrom({ cleared: [10], m1: { balls: 990 } });
-    const goods = [...shopGoods, shopStickers[1], drawStickerPack];
-    expect(goods.map((q) => q.price)).toEqual([300, 60, 120, 180, 200, 100, 30]);
+    g.islands = tourFrom({ cleared: [10], m1: { balls: 2470 } });
+    for (const sticker of shopStickers) expect(buyLook(g, sticker.id)).toBeUndefined();
+    const goods = [...shopGoods.filter(q => q.slot !== 'sticker'), drawStickerPack];
+    expect(goods.map((q) => q.price)).toEqual([300, 120, 180, 200, 40, 60, 40, 60, ...Array(6).fill([90, 150]).flat(), 30]);
     for (const item of goods) {
       const before = g.islands.m1.balls;
       const acquired = buyLook(g, item.id)!;
@@ -294,7 +296,7 @@ describe('11.0.4 free route and old receipts', () => {
     const h = load();
     expect(cupLevel(h.islands, 0)).toBe(2);
     expect(h.islands.boxes.map((b) => chestPayout(b))).toEqual([34, 14, 5, 7]);
-    for (let i = 0; i < 4; i++) h.takeChest(0);
+    for (let i = 0; i < 4; i++) openWhenReady(h, 0);
     expect(h.islands.m1.balls).toBe(60);
     expect(chestPayout(settle(h, 9)!)).toBe(38);
   });
@@ -310,14 +312,14 @@ describe('11.0.4 free route and old receipts', () => {
     g.gear.shards = 24;
     expect(nextChestSticker(g.islands)).toBe(63);
     for (const id of [60, 61, 62, 64]) expect(spendShards(g, id)).toBe(false);
-    expect(spendShards(g, 63)).toBe(true);
+    expect(spendShards(g, 63, () => 0)).toBe(true);
     const h = load();
     expect(spendShards(h, 63)).toBe(false);
     expect(h.gear.shards).toBe(12);
     expect(h.claimPrize(0, 15)).toBe(false);
-    h.takeChest(0);
+    openWhenReady(h, 0);
     h.takeChest(-1);
-    h.takeChest(0);
+    openWhenReady(h, 0);
     expect(h.islands.m1.balls).toBe(40);
     expect(h.islands.m1.stickers).toEqual(expect.arrayContaining([60, 61, 62, 63]));
   });
@@ -346,7 +348,7 @@ describe('11.0.4 free route and old receipts', () => {
     const h = load();
     expect(upgradeSilverChest(h, 0, 14)).toBe(false);
     expect(h.islands.boxes[0]).toEqual({ seq: 14, items: [8, 36], cup: 1, party: true, sticker: 62 });
-    h.takeChest(0);
+    openWhenReady(h, 0);
     expect(h.islands.m1.balls).toBe(12 + 2 + 6);
     expect(upgradeSilverChest(h, 0, 14)).toBe(false);
     expect(h.islands.boxes).toEqual([{ items: [2] }]);

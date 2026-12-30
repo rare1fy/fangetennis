@@ -116,8 +116,8 @@ export function createLobbyRig(renderer: T.WebGLRenderer) {
   });
   const geometry = new T.PlaneGeometry(1, 1, 48, 64);
   const mesh = new T.Mesh<T.BufferGeometry, T.ShaderMaterial>(geometry, material);
-  function createResult(i:number, win:boolean) {
-    const player = resultPlayer(i,win),
+  function createResult(i:number, win:boolean, honor:number) {
+    const player = resultPlayer(i,win,honor),
       geo = new T.BufferGeometry();
     const uv = player.mesh.uvs.map((v, j) => (j % 2 ? 1 - v : v));
     geo.setIndex(player.mesh.triangles);
@@ -145,6 +145,7 @@ export function createLobbyRig(renderer: T.WebGLRenderer) {
     sheet: CanvasImageSource,
     height = 820,
     defeated?: boolean,
+    honor = 0,
   ) {
     let tex = sheets.get(sheet);
     if (!tex) {
@@ -195,10 +196,22 @@ export function createLobbyRig(renderer: T.WebGLRenderer) {
     u.blink.value = Math.max(pulse(clock - 1.74), pulse(clock - 5.51));
     u.defeated.value = defeated===undefined ? 0 : 1;
     if (defeated!==undefined) {
-      const player = (results[id+(defeated?6:0)] ??= createResult(id,!defeated));
+      const key = id + (defeated ? 6 : honor >= 4 ? 18 : honor === 3 ? 12 : 0);
+      const player = (results[key] ??= createResult(id,!defeated,honor));
       mesh.geometry = player.geo;
       u.blink.value = player.step(sec);
-    } else mesh.geometry = geometry;
+    } else {
+      mesh.geometry = geometry;
+      if (honor >= 4) {
+        // A short salute followed by a nod. Keep the gaze on the camera.
+        const beat = (sec + 7.45) % 8.37;
+        const salute = T.MathUtils.smoothstep(beat, 0, .32) * (1 - T.MathUtils.smoothstep(beat, .59, 1.12));
+        u.pose.value.z -= .098 * salute;
+        u.pose.value.y += .032 * salute;
+        u.pose.value.x -= .016 * salute;
+        u.follow.value.z += 3 * salute;
+      }
+    }
     renderer.render(scene, camera);
   }
   return {

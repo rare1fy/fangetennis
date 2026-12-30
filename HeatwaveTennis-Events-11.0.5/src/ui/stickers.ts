@@ -1,11 +1,10 @@
-import { gymTitle } from '../core/islandTour';
 import { icon, ui } from './m1Style';
 import { collectionEnd } from '../core/stickers';
-const pageOf = (i: number) => (i >= 66 ? 3 : Math.floor(i / 24));
 import { drawSticker, stickerIcon } from './stickerArt';
 import type { Paint } from './paint';
 import type { Command } from './types';
 
+const pageOf = (i: number) => (i >= 66 ? 3 : Math.floor(i / 24));
 const cx = 450,
   cy = 439;
 const labels: [string, number, number, number][] = [
@@ -49,6 +48,7 @@ function slotAt(x: number, y: number) {
 // The draft belongs to this visit. Closing the page never changes saved slots.
 export class StickerPicker {
   private slots: number[] = [];
+  private original: readonly number[] = [];
   private selected = 1;
   private page = 0;
   private picked = -Infinity;
@@ -56,37 +56,74 @@ export class StickerPicker {
   private direction = 1;
 
   private owned: readonly number[] = [];
-  private hint = '';
+  private lockedId = -1;
+  private focusId = -1;
+  private fromReceipt = false;
+  private reserved: number[] = [];
+  get pendingSticker() {
+    if (this.reserved.includes(this.lockedId)) return this.lockedId;
+    if (this.owned.length + this.reserved.length >= collectionEnd) return this.reserved[0];
+  }
+  private get hint() {
+    return this.lockedId < 0 ? '' : this.pendingSticker !== undefined ? '开箱后可装备' : '抽取后可装备';
+  }
+  focus(id?: number) {
+    if (id === undefined || !this.owned.includes(id)) return;
+    this.page = pageOf(id);
+    this.focusId = id;
+    this.fromReceipt = true;
+  }
   begin(saved: readonly number[], owned: readonly number[] = []) {
     this.owned = owned;
-    this.hint = '';
+    this.lockedId = -1;
+    this.fromReceipt = false;
+    this.original = saved;
+    this.focusId = owned.length && saved.every(id => id < 0) ? owned[owned.length - 1] : -1;
     this.slots = saved.slice();
     this.selected = 1;
-    this.page = pageOf(this.slots[1]);
+    this.page = pageOf(this.slots[1] >= 0 ? this.slots[1] : owned[owned.length - 1] ?? 0);
+    this.picked = this.turned = -Infinity;
+  }
+  resume(owned: readonly number[]) {
+    const added = owned.find(id => !this.owned.includes(id));
+    this.owned = owned;
+    this.lockedId = -1;
+    this.fromReceipt = false;
+    this.focus(added);
     this.picked = this.turned = -Infinity;
   }
   flip(dir: number, now: number) {
-    this.hint = '';
+    this.lockedId = -1;
     this.page = (this.page >= 2 ? 2 : 0) + ((this.page + dir + 2) % 2);
     this.direction = dir;
     this.turned = now;
   }
   private jump(next: number, now: number) {
-    this.hint = '';
+    this.lockedId = -1;
     const dir = next - this.page;
     this.page = next;
     this.direction = dir;
     this.turned = now;
   }
+  // Cancelling a previous draw can leave an empty wheel even after multiple
+  // draws. Only offer a shortcut for a visible, owned card and an empty slot.
+  private get quickChoice() {
+    return this.focusId >= 0 && this.lockedId < 0 && this.slots[this.selected] < 0 &&
+      this.owned.includes(this.focusId) && pageOf(this.focusId) === this.page;
+  }
   confirm(act: Command, back: () => void) {
+    if (this.quickChoice) this.slots[this.selected] = this.focusId;
     act('stickers', JSON.stringify(this.slots));
     back();
   }
   private select(i: number, now: number) {
     this.selected = i;
+    this.fromReceipt = false;
     this.picked = now;
+    // Keep the new card visible when selecting the trigger it should replace.
+    if (this.focusId >= 0 && pageOf(this.focusId) === this.page) return;
     const next = pageOf(this.slots[i]);
-    if (next !== this.page) this.jump(next, now);
+    if (next >= 0 && next !== this.page) this.jump(next, now);
   }
 
   private wheel(p: Paint, lift: number) {
@@ -145,7 +182,8 @@ export class StickerPicker {
       g.translate(x, y);
       enter(p, 75 + 33 * i, 283, 0, 0, 23, i % 2 ? 0.23 : -0.23);
       if (i === this.selected) g.rotate(-0.12 * pop);
-      drawSticker(
+      if (this.slots[i] < 0) p.ink('＋', 0, 0, 76, '#eefaff', 118);
+      else drawSticker(
         p,
         this.slots[i],
         0,
@@ -194,15 +232,18 @@ export class StickerPicker {
     p.panel(32, 856, 836, 537, 26, '#00153e');
     p.actionText(this.page < 2 ? '我的贴纸' : '收藏贴纸', 163, 819, ui.section, 208);
     const tab = this.page >= 2;
-    const go = p.hit(288, 786, 280, 68, () => this.jump(tab ? 0 : 2, p.now));
-    p.panel(290, 792 + (go ? 3 : 0), 274, 54, 24, tab ? '#0076ce' : '#6645bf', '#7cdcff', 2);
+    const ordinary = this.owned.reduce((n,id)=>n+Number(id<48),0);
+    const go = p.hit(288, 786, 236, 68, () => this.jump(tab ? 0 : 2, p.now));
+    p.panel(290, 792 + (go ? 3 : 0), 230, 54, 24, tab ? '#0076ce' : '#6645bf', '#7cdcff', 2);
     p.ink(
-      tab ? '普通贴纸 ›' : '收藏 ' + this.owned.length + ' / 33 ›',
-      427,
+      (tab ? '普通 ' + ordinary + '/48'
+        : '收藏 ' + (this.owned.length-ordinary) + '/' + (collectionEnd-48)) + ' ›',
+      405,
       818 + (go ? 3 : 0),
       ui.note,
       '#fff',
     );
+    p.ink(this.owned.length + '/' + collectionEnd, 577, 819, 26, '#bce8ff', 83);
     p.panel(677, 797, 102, 46, 22, '#00183f');
     p.text((this.page % 2) + 1 + '/2', 728, 820, ui.body, '#fff', 90, 'center', 900, undefined, true);
     for (const dir of [-1, 1]) {
@@ -231,22 +272,13 @@ export class StickerPicker {
     const first = this.page === 3 ? 66 : this.page * 24;
     for (let n = 0; n < (tab ? 18 : 24) && first + n < collectionEnd; n++) {
       const i = n + first;
-      const locked = i >= 48 && !this.owned.includes(i);
+      const locked = !this.owned.includes(i);
       const x = 111 + (n % 6) * 135.6;
       let y = 937 + Math.floor(n / 6) * 130;
       const down = p.hit(x - 67, y - 64, 134, 128, () => {
-        this.hint = locked
-          ? i < 60
-            ? '前往冠军商店解锁'
-            : i < 66
-              ? '开启道馆宝箱有机会获得'
-              : i < 72
-                ? gymTitle(i - 66) + ' · 收集 5 星解锁'
-                : i < 77
-                  ? gymTitle(i - 72) + ' · 首次击败馆主解锁'
-                  : gymTitle(i - 77 + 6) + ' · 收集 5 星解锁'
-          : '';
+        this.lockedId = locked ? i : -1;
         if (locked) return;
+        this.focusId = -1;
         this.slots[this.selected] = i;
         this.picked = p.now;
       });
@@ -266,6 +298,8 @@ export class StickerPicker {
       p.panel(x - 61, y - 58, 122, 110, 19, '#278dff18', '#65c5ff66', 2);
       if (locked) g.globalAlpha *= 0.46;
       drawSticker(p, i, x, y - 2, down ? 101 : 114);
+      if (this.focusId === i && selected !== i)
+        p.panel(x - 65, y - 62, 130, 121, 22, '#fff70012', '#ffe321', 7);
       if (locked) {
         g.globalAlpha /= 0.46;
         icon(p, 'sys', 8, x + 37, y + 32, 44);
@@ -273,7 +307,10 @@ export class StickerPicker {
       g.restore();
     }
     if (tab) {
-      p.ink(this.hint || '点选已收藏的贴纸，装入上方选中的时机', 450, 1320, ui.note, '#d8f5ff', 725);
+      const hint = this.pendingSticker !== undefined ? '贴纸已在宝箱中，开箱后可装备' :
+        this.quickChoice ? '可点选转盘，改变展示时机' :
+        pageOf(this.focusId) === this.page ? '点选金框贴纸，再确认装备' : '点选已抽到的贴纸，装入上方选中的时机';
+      p.ink(this.hint || hint, 450, 1320, ui.note, '#d8f5ff', 725);
     }
     if (pageOf(selected) === this.page) {
       const x = 111 + (selected % 6) * 135.6,
@@ -297,7 +334,9 @@ export class StickerPicker {
     }
     g.restore();
   }
-  draw(p: Paint, act: Command, back: () => void) {
+  draw(p: Paint, act: Command, back: () => void, drawPack: () => void, tickets: number,
+    reserved: number[] = [], boxes?: () => void) {
+    this.reserved = reserved;
     const { left, top, width, height } = p.view;
     p.image('island', left, top, width, height);
     p.fillScreen(p.grad(0, 0, 0, 1600, '#0468ff11', '#0061b617', '#005edf99'));
@@ -307,6 +346,13 @@ export class StickerPicker {
       stickerIcon(p.g, 349, 64, 102);
       p.actionText('贴纸', 508, 70, ui.title, 209);
       p.g.restore();
+      if (this.slots[this.selected] >= 0) {
+        p.button(650, 23, 222, 95, '卸下当前', () => {
+          this.slots[this.selected] = -1;
+          this.lockedId = this.focusId = -1;
+          this.picked = p.now;
+        }, 'blue', 37);
+      }
     });
     const lift = p.edge * 0.55;
     p.shiftY(-lift, () => {
@@ -317,7 +363,8 @@ export class StickerPicker {
     if (p.edge >= 74) {
       const y = 764 - p.edge * 0.1;
       p.veil(0, y - 29, 900, 58);
-      p.ink('点选下方贴纸，替换「' + labels[this.selected][0] + '」', 450, y, 32, '#fff', 615);
+      p.ink(this.quickChoice ? '选好展示时机，点下方金色按钮装备' :
+        '点选下方贴纸，替换「' + labels[this.selected][0] + '」', 450, y, 32, '#fff', 615);
     }
     p.shiftY(p.edge * 0.36, () => {
       enter(p, 44, 311, 450, 1074, 138);
@@ -325,16 +372,31 @@ export class StickerPicker {
       p.g.restore();
     });
     enter(p, 211, 312, 450, 1507, 90);
-    p.button(
-      ui.margin,
-      ui.footerY + p.edge * 0.68,
-      828,
-      ui.buttonH,
-      '确认',
-      () => this.confirm(act, back),
-      'gold',
-      ui.button,
-    );
+    const y = ui.footerY + p.edge * 0.68;
+    if (this.owned.length === collectionEnd) p.ink('贴纸已集齐', 238, y + 54, 43, '#fff', 364);
+    else if (this.pendingSticker !== undefined && boxes) p.button(ui.margin, y, 403, ui.buttonH, '查看宝箱', boxes, 'aqua', 44);
+    else p.button(ui.margin, y, 403, ui.buttonH, this.hint ? '去抽取' : tickets ? '用券抽取 ×' + tickets : '抽取贴纸', drawPack,
+      this.owned.length ? 'aqua' : 'gold', 44);
+    const quick = this.quickChoice;
+    const apply = () => {
+      if (this.owned.length) this.confirm(act, back);
+      else back();
+    };
+    if (quick) {
+      p.button(459, y, 405, ui.buttonH, '', apply, 'gold');
+      const cy = y + (p.down && p.down[0] >= 459 && p.down[1] >= y ? 57 : 51);
+      drawSticker(p, this.focusId, 517, cy, 85);
+      p.actionText(this.selected === 0 ? '入场时用' : '装到' + labels[this.selected][0], 701, cy, 43, 270);
+    } else {
+      const keep = this.focusId >= 0 && this.slots[this.selected] >= 0 && this.slots[this.selected] !== this.focusId;
+      const removed = this.slots.some((id, i) => id < 0 && this.original[i] >= 0);
+      const label = removed ? '保存更改' : keep ? '保留原搭配' : this.owned.length ? '确认' : '返回';
+      p.button(459, y, 405, ui.buttonH, label, apply,
+        this.owned.length ? 'gold' : 'blue', ui.button);
+    }
+    // Both Return and Set on the shop receipt overlap actions on this page.
+    if (this.fromReceipt && this.focusId >= 0 && p.elapsed < 240)
+      p.hit(ui.margin, y, 900 - 2 * ui.margin, ui.buttonH, () => {});
     p.g.restore();
   }
 }

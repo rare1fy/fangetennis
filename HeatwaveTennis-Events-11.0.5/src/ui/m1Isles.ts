@@ -1,10 +1,20 @@
+import { choices, prizeBalls, prizeSteps, waitingPrize } from '../core/passport';
+import { hasTreasureChoice, startTreasure, treasureBrief } from '../core/treasure';
+import { playCard } from './storyArt';
+import { drawScenery } from './scenery';
+import { matchFace } from './profileArt';
+import { canField, joins, nextInvitation, pendingVisit, revisitSlot, starRouteLabel, travelLines, checkpoints } from '../core/m3Career';
+import { arenaWeek, running } from '../core/m3Arena';
+import { courtKinds } from '../core/m2Court';
+import { courtBrief } from './m2Voyage';
 import {avatarCatalog} from '../core/identity';
 import { exclusiveGoods } from '../core/m1Cosmetics';
 import { hasVenue } from '../core/circuit';
 import { meteor } from './m1Shop';
-import { firstGifts, goalsFor, prizeFor as basePrize, starCount, unlockedPrize } from '../core/m1';
+import { chestClock, chestNames, chestSeconds } from '../core/islandTour';
+import { firstGifts, goalsFor, prizeFor as basePrize, starCount, tourStars, unlockedPrize } from '../core/m1';
 import { chestTier, cupBalls, cupLevel, gymIsland, gymTitle, islandNames, partyBalls, stageInfo, unlocked } from '../core/islandTour';
-import { tourProfile } from '../core/tourAI';
+import { tourProfile, tourStageName } from '../core/tourAI';
 import {
   duplicateShards,
   gearName,
@@ -17,8 +27,8 @@ import {
 import { rawGear } from '../equipment/showcase';
 import { drawRibbon } from '../chests';
 import { Paint, white, yellow } from './paint';
-import { icon, itemBox, ui } from './m1Style';
-import type { Page, ScreenState } from './types';
+import { coconut, icon, itemBox, ui } from './m1Style';
+import type { Button, Page, ScreenState } from './types';
 
 type Prize = ReturnType<typeof basePrize>;
 function prizeFor(gym: number, level: number): Prize {
@@ -31,6 +41,13 @@ function paintReward(p: Paint, reward: Prize, x: number, y: number, size: number
     if (size > 1) meteor(p, reward.id, x, y, size, true);
   } else if (reward.kind === 'gear') rawGear(p, reward.index, x, y, size);
   else icon(p, reward.kind, reward.index, x, y, size);
+}
+// Match the visible artwork, accounting for the padded gear atlas and the
+// sparse silhouette of a trail, without changing the full-screen reveal.
+function rewardSlot(p: Paint, reward: Prize, x: number, y: number, size: number) {
+  const scale = reward.kind === 'gear' ? 1.16 : reward.id?.startsWith('bonus-') ? 1.17 :
+    reward.kind === 'sys' ? (reward.index === 6 ? .81 : .94) : .98;
+  paintReward(p, reward, x, y, size * scale);
 }
 type Screen =
   | ''
@@ -52,12 +69,11 @@ const enter = (v: number) => 1 - (1 - clamp(v)) ** 3;
 function scenery(p: Paint, key: string) {
   const src = p.art[key] as HTMLImageElement;
   if (!src) return false;
-  const { left, top, width, height } = p.view;
+  const { top, width, height } = p.view;
   if (width === 900 && height === 1600) {
     p.image(key);
     return true;
   }
-  const g = p.g;
   const shelf = key === 'm1Gallery' || key === 'm1Elite';
   const hi = shelf ? 356 : 612,
     lo = shelf ? 1252 : 1110;
@@ -67,19 +83,8 @@ function scenery(p: Paint, key: string) {
     [lo, lo],
     [1600, top + height],
   ];
-  const sw = src.width,
-    sh = src.height;
-  for (let i = 1; i < lines.length; i++) {
-    const [a, y] = lines[i - 1],
-      [b, z] = lines[i];
-    const sy = (sh * a) / 1600,
-      h = (sh * (b - a)) / 1600;
-    if (left < 0) {
-      g.drawImage(src, 0, sy, sw * 0.025, h, left, y, -left + 3, z - y + 3);
-      g.drawImage(src, sw * 0.975, sy, sw * 0.025, h, 897, y, width + left - 897, z - y + 3);
-    }
-    g.drawImage(src, 0, sy, sw, h, 0, y, 900, z - y + 3);
-  }
+  const cap = shelf ? 315 : key === 'm1Road' ? 260 : 180;
+  drawScenery(p, src, lines, cap, 3);
   return true;
 }
 function laurels(p: Paint, x: number, y: number, span: number) {
@@ -344,8 +349,8 @@ export function rewardRail(
   p.hit(x, y - 6, w, 98, open);
   p.panel(x, y + 4, w, 78, 39, '#08275e', edge, 6);
   p.panel(x, y, w, 76, 38, p.grad(0, y, 0, y + 76, '#2664aa', '#101f4e'), '#8cdfff', 4);
-  icon(p, 'sys', 1, x + 36, y + 36, 80);
-  if (ready) twinkle(p, x + 60, y + 16, 16, p.now, 0);
+  icon(p, 'sys', 1, x + 41, y + 38, 54);
+  if (ready) twinkle(p, x + 60, y + 19, 11, p.now, 0);
   p.ink(n + '/30', x + 82, y + 38, 36, white, 109, 'left');
   const bar = w - 301,
     px = x + 205;
@@ -360,9 +365,49 @@ export function rewardRail(
       ? '已集齐 30 星'
       : '差 ' + (goal - n) + ' 星 · ' + reward.label;
   p.text(label, px + bar / 2, y + 53, 29, ready ? '#ffe969' : cyan, bar + 10);
-  const size = ready && p.motion ? 80 + Math.sin(p.now / 172) * 4 : 79;
-  icon(p, 'sys', ready ? 6 : n === 30 ? 7 : 6, x + w - 44, y + 36, size);
+  const size = ready && p.motion ? 60 + Math.sin(p.now / 172) * 2 : 60;
+  icon(p, 'sys', ready ? 6 : n === 30 ? 7 : 6, x + w - 44, y + 38, size);
   if (ready) p.circle(x + w - 13, y + 1, 12, '#ff3724', white, 3);
+}
+function returnGoal(s: ScreenState, slot: number) {
+  const card=pendingVisit(s,s.hero-1);
+  return card?.slot===slot ? card : undefined;
+}
+// The full-tray sheet may be the only stop between two wins. Show the
+// upcoming court on the sheet itself, without adding a new confirmation.
+function upcomingCourt(p: Paint, s: ScreenState, slot: number) {
+  const stage = stageInfo(slot);
+  const gym = Math.floor(slot / 10);
+  const stamp = returnGoal(s, slot);
+  const recruit = joins.findIndex(n => n === slot+1);
+  const joining = recruit > 0 && !canField(s, recruit);
+  const face = joining ? recruit : stamp ? s.hero : stage.rival;
+  const intro = joining ? '赢球后' + s.names[recruit] + '入队' :
+    stamp ? s.names[s.hero] + '回访' : '对手 ' + s.names[stage.rival];
+  const scene = p.art['m1Horizon' + gymIsland(gym)] as HTMLImageElement;
+  const g = p.g;
+  g.save();
+  p.panel(65, 263, 770, 238, 26, '#103c7a');
+  g.clip();
+  if (scene?.width && scene.height) {
+    g.drawImage(scene, 0, scene.height * .44, scene.width, scene.height * .19, 65, 263, 770, 238);
+    p.rect(65, 263, 770, 238, p.grad(65, 263, 835, 263, '#07184422', '#071844c9', '#071844ee'));
+  }
+  g.restore();
+  p.circle(185, 384, 97, joining ? yellow : '#87daff', edge, 7);
+  matchFace(p, face, 185, 384, 174);
+  p.ink('第' + (slot%10+1) + '关 · ' + tourStageName(slot), 553, 318, 49, white, 496);
+  p.ink(intro + ' · ' + stage.length + ' 分制', 553, 382, 37, yellow, 503);
+  const bits = s.islands.m1.stars[slot];
+  const goals = goalsFor(slot);
+  const replay = !!(bits & 1);
+  const target = replay ? goals.find((_,i)=>!(bits & (1<<i))) :
+    !(bits & 4) && goals[2].key === 'court' ? goals[2] : undefined;
+  const ice = target?.key === 'court' && courtKinds(slot).length === 1 && courtKinds(slot)[0] === 'ice';
+  const tip = stamp ? stamp.name : ice ? '绕开冰面再回击 ×' + target.min :
+    target ? (replay ? '补星 · ' : '摘星 · ') + target.label :
+    s.events[stage.event]?.[1] || '拖动跑位，靠近来球自动回击';
+  p.ink(tip, 553, 444, 34, white, 512);
 }
 export function stageCard(
   p: Paint,
@@ -377,15 +422,20 @@ export function stageCard(
     state = s.islands.m1.stars[slot],
     info = stageInfo(slot);
   const replay = node < s.islands.cleared[gym];
+  const heldGold = node === 9 && !!(s.islands.deferredGold & (1 << gym));
   // A player can advance through several matches without reopening the map.
   // Warm only this gym's celebration while the stage card is visible.
   if (!replay && gym > 0) {
     void p.art['m1Horizon' + gymIsland(gym)];
     if (gym < 6) void p.art['m1Cup' + gym];
-    if (s.islands.cleared.every((n, i) => i === gym || n === 10)) void p.art.m1Grand;
+    if (s.islands.cleared.every((n, i) => i === gym || n === 10)) {
+      void p.art.m1Grand;
+      void p.art.m3Coconut;
+    }
   }
+  const stamp = returnGoal(s, slot);
   const rows = goalsFor(slot)
-    .map(({ label }, i) => ({ label, done: !!(state & (1 << i)) }))
+    .map(({ label, fallbackMin }, i) => ({ label, fallbackMin, done: !!(state & (1 << i)) }))
     .filter((v) => !replay || !v.done);
   const { n, ready, reward, goal } = nextStep(s, gym);
   const since = p.motion ? p.now - shownAt : 1000;
@@ -399,8 +449,14 @@ export function stageCard(
     const bonus = cupBalls[chestTier(slot)];
     const extra = cup * bonus + (party ? partyBalls : 0);
     const canMaster = cup === 1 && n + rows.filter((row) => !row.done).length === 30;
-    const perk = [
+    const kinds = courtKinds(slot);
+    const treasure = startTreasure(slot, s.islands.m1.treasure, s.doubleTreasure === slot);
+    const choice = hasTreasureChoice(slot, s.islands.m1.treasure);
+    const perk = treasure ? treasureBrief(treasure) : kinds.length ? courtBrief(kinds) : [
       slot === 0 && !replay ? '单指拖动跑位 · 靠近来球自动回击' : '',
+      gym===0 && !replay && node>0 && node!==4 && !party && !aurora && !cup
+        ? '再过 '+(10-s.islands.cleared[0])+' 关，在雷霆岛拜师' : '',
+      gym===1 && node<4 && !replay && !party && !aurora && !cup ? '首分后拜师 · 第 5 关学合体' : '',
       slot === 4 && !hasVenue(s.circuit, 1, s.islands.cleared[0]) ? '赢球解锁日落' : '',
       slot === 9 && !hasVenue(s.circuit, 2, s.islands.cleared[0]) ? '夺杯解锁星夜' : '',
       aurora ? '极光 ' + aurora + ' 胜' : '',
@@ -408,33 +464,48 @@ export function stageCard(
       extra ? (party ? '宝箱' : '奖杯') + ' +' + extra + ' 球' + (canMaster ? '，满星 +' + (extra + bonus) : '') : '',
     ].filter(Boolean).join('  ');
     shell(p, ui.margin, y, 900 - ui.margin * 2, 614);
-    const profile=tourProfile(slot);
-    const main=s.events[info.event]?.[0] || '基础球场';
-    const eventName=slot===99?'六种事件轮换':profile.secondary>=0&&profile.secondary!==info.event
-      ? main+' / '+s.events[profile.secondary][0]+' 交替'
-      : main;
-    p.ink('第' + (node + 1) + '关 · ' + profile.name, 450, y + (perk ? 43 : 60), ui.section, white, 734);
+    const profile = tourProfile(slot);
+    const main = s.events[info.event]?.[0] || '基础球场';
+    const eventName = slot === 99 ? '每分切换事件'
+      : profile.secondary >= 0 && profile.secondary !== info.event
+        ? main + '/' + s.events[profile.secondary][0] + '交替'
+        : main;
+    const loan = s.islands.offers.loan;
+    const trial = loan?.hero === s.hero ? ' · ' + gearParts[loan.id % 3] + '试用余' + loan.left + '场' : '';
+    const format = info.length + ' 分制' + (info.length >= 7 ? '，领先 2 分胜' : '');
+    p.ink(stamp ? s.names[s.hero]+'回访 · '+stamp.tip : '第' + (node + 1) + '关 · ' + profile.name, 450, y + (perk ? 43 : 60), ui.section, white, 734);
     p.text(
-      eventName + '  ·  ' + info.length + ' 分制',
+      eventName + ' · ' + format + trial,
       450,
       y + (perk ? 89 : 117),
       31,
       cyan,
       725,
     );
-    if (perk) p.text(perk, 450, y + 131, 30, '#ffeb82', 740);
+    if (choice) {
+      p.ink(treasure.route === 'double' ? '双路 · 左右破砖捡宝赢8球' : '稳收 · 回球落地2次赢4球', 336, y+128, 32, '#ffeb82', 490);
+      p.button(606, y+94, 206, 65, treasure.route === 'double' ? '换稳收' : '换双路',
+        () => s.chooseTreasure(slot, treasure.route !== 'double'), 'aqua', 30);
+    } else if (perk) p.text(perk, 450, y + 131, 30, '#ffeb82', 740);
     const top = y + 164;
     p.panel(68, top, 764, 283, 26, p.grad(0, top, 0, top + 283, '#f9feff', '#d5efff'), '#04183d', 5);
     if (!rows.length) {
       for (let j = 0; j < 3; j++) {
         const u = enter((since - 72 - j * 80) / 270);
-        const starX = 368 + j * 82;
-        icon(p, 'sys', 1, starX, top + 66, 82 * u + 12 * Math.sin(u * Math.PI));
+        const starX = 150 + j * 74;
+        icon(p, 'sys', 1, starX, top + 72, 74 * u + 12 * Math.sin(u * Math.PI));
         twinkle(p, starX + 20, top + 53, 19, since, 250 + j * 120);
       }
+      const repeat = s.islands.pending ? '请先领取旧宝箱' :
+        stamp ? '回访达标可得印章' :
+        s.islands.boxes.length >= 4 ? (heldGold ? '箱满 · 史诗保底顺延' : '箱满 · 可选本场不掉箱') :
+        heldGold ? '再胜获金箱 · 保底史诗' :
+        '再胜可得' + chestNames[chestTier(slot)];
+      p.text('本关已满星', 576, top + 46, 38, '#102653', 412);
+      p.text(repeat, 576, top + 98, 32, '#0e58aa', 426);
     }
     const rowH = rows.length === 3 ? 93 : rows.length === 2 ? 74 : 136;
-    rows.forEach(({ label, done }, i) => {
+    rows.forEach(({ label, done, fallbackMin }, i) => {
       const cy = top + rowH * (i + 0.5);
       if (i) p.rect(112, cy - rowH / 2, 674, 2, '#94b7d7');
       const fade = enter((since - 70 - i * 63) / 240);
@@ -442,16 +513,19 @@ export function stageCard(
       p.g.globalAlpha *= fade;
       p.g.translate(28 * (1 - fade), 0);
       icon(p, 'sys', done ? 1 : 2, 155, cy, 62 * (1 + 0.15 * Math.sin(fade * Math.PI)));
-      p.text(label, 211, cy, ui.body, done ? '#287156' : '#102653', 507, 'left');
+      const fallback = !done && fallbackMin;
+      p.text(label, 211, cy - (fallback ? 16 : 0), ui.body, done ? '#287156' : '#102653', 507, 'left');
+      if (fallback) p.text('机会不足时，拿到 ' + fallback + ' 分也算', 211, cy + 20, 28, '#205189', 535, 'left');
       if (done) icon(p, 'sys', 7, 754, cy, 48);
       p.g.restore();
     });
     if (rows.length < 3) {
       const cy = top + 215;
       p.rect(108, top + 148, 684, 3, '#8fbada');
-      const msg = ready ? '领取奖励' : n === 30 ? '查看奖励' : '再得 ' + (goal - n) + ' 星解锁';
-      p.text(msg, 129, cy, 32, '#0e58aa', 220, 'left');
-      paintReward(p, reward, 388, cy, 96);
+      const msg = ready ? '领取奖励' : n === 30 ? '查看奖励' :
+        !rows.length ? '其他关再得 ' + (goal - n) + ' 星' : '再得 ' + (goal - n) + ' 星解锁';
+      p.text(msg, 114, cy, 31, '#0e58aa', 207, 'left');
+      rewardSlot(p, reward, 388, cy, 96);
       p.text(reward.label, 458, cy, ui.body, '#081e4d', 287, 'left');
       p.text('›', 772, cy, ui.section, '#215587');
       p.hit(84, top + 148, 732, 123, rewards);
@@ -461,7 +535,9 @@ export function stageCard(
       ui.footerY - 19,
       764,
       ui.buttonH,
-      replay ? (rows.length ? '补星挑战' : '再次挑战') : '开始挑战',
+      stamp ? '回访挑战' : heldGold && !s.islands.pending && rows.length
+        ? s.islands.boxes.length >= 4 ? '再战馆主 · 箱满保底顺延' : '再胜馆主 · 金箱必出史诗'
+        : replay ? (rows.length ? '补星挑战' : '再次挑战') : '开始挑战',
       start,
       'gold',
       ui.button,
@@ -470,12 +546,18 @@ export function stageCard(
   p.g.restore();
 }
 
+export type PrizeOrigin = { label: '返回大厅' | '返回收藏册'; back: () => void };
 export class M1Isles {
+  constructor(
+    private readonly showArena?: (source: Button) => void,
+    private readonly showChallenge?: (kind: 'special' | 'revenge', source: Button) => void,
+  ) {}
   mode: Screen = '';
   gym = 0;
   private since = -1;
   private elite = false;
   private fromAlbum = false;
+  private origin?: PrizeOrigin;
   private milestone = 0;
   private part = 0;
   private previousBalance = 0;
@@ -490,6 +572,7 @@ export class M1Isles {
     this.error = '';
   }
   close() {
+    this.origin = undefined;
     this.fromAlbum = this.voyageAfter = false;
     this.set('');
   }
@@ -498,12 +581,15 @@ export class M1Isles {
     this.elite = gym >= 6;
     this.set('album');
   }
-  rewards(gym: number) {
+  rewards(gym: number, origin?: PrizeOrigin) {
+    this.origin = origin;
     this.gym = gym;
     this.fromAlbum = this.mode === 'album';
     this.set('road');
   }
-  full() {
+  private fullSlot = -1;
+  full(slot = -1) {
+    this.fullSlot = slot;
     this.set('full');
   }
   celebrate(gym: number, master: boolean) {
@@ -516,7 +602,11 @@ export class M1Isles {
     if (!this.mode) return false;
     if (this.mode === 'choice' || this.mode === 'received') this.set(this.voyageAfter ? 'victory' : 'road');
     else if (this.mode === 'master' && !this.voyageAfter) this.set('road');
-    else if (this.mode === 'road' && this.fromAlbum) this.set('album');
+    else if (this.mode === 'road' && this.origin) {
+      const resume = this.origin.back;
+      this.close();
+      resume();
+    } else if (this.mode === 'road' && this.fromAlbum) this.set('album');
     else this.close();
     return true;
   }
@@ -553,9 +643,10 @@ export class M1Isles {
   draw(
     p: Paint,
     s: ScreenState,
-    open: (page: Page) => void,
+    open: (page: Page, visitHero?: number) => void,
     back: () => void,
     arrive: (gym: number, enter: boolean) => void,
+    proceed?: (trial: boolean) => void,
   ) {
     if (!this.mode) return;
     if (this.since < 0) this.since = p.now;
@@ -567,42 +658,79 @@ export class M1Isles {
     if (this.mode === 'full') {
       p.fillScreen('#021231b8');
       g.translate(0, (1 - show) * 100);
-      shell(p, 46, 412, 808, 777);
-      p.ink('宝箱已满', 450, 524, ui.title);
+      const skip = proceed && !s.islands.pending && s.islands.boxes.length === 4;
+      const trial = skip && s.islands.losses[this.fullSlot] >= 5 && !s.islands.tried[this.fullSlot];
+      const stamp = returnGoal(s, this.fullSlot);
+      const gym = Math.floor(this.fullSlot / 10);
+      const replay = s.islands.cleared[gym] > this.fullSlot % 10;
+      const guarantee = this.fullSlot % 10 === 9 &&
+        (s.islands.cleared[gym] === 9 || (s.islands.deferredGold & (1 << gym)));
+      const skippedBox = chestNames[chestTier(this.fullSlot)];
+      const preview = skip && this.fullSlot >= 0 && this.fullSlot < 100;
+      const panelTop = preview ? 242 : 385;
+      shell(p, 46, panelTop, 808, (trial ? 1369 : skip ? 1250 : 1189) - panelTop);
+      if (preview) upcomingCourt(p, s, this.fullSlot);
+      p.ink(s.islands.pending ? '旧宝箱待领取' : '宝箱已满', 450, preview ? 565 : 510, preview ? 53 : ui.title);
       s.islands.boxes.forEach(({ items }, i) => {
         const cx = 198 + i * 168;
         itemBox(p, cx, 713, -1);
         const u = enter((t - 60 - i * 52) / 230);
         icon(p, 'sys', 9 + items.length, cx, 710 + 18 * (1 - u), 124 * u);
       });
-      p.ink(s.islands.boxes.length + ' / 4', 450, 856, ui.section, yellow);
-      p.text('到海图右上角开箱，腾出一格', 450, 943, 37, cyan, 690);
+      const wait = s.islands.pending ? 0 : Math.min(...s.islands.boxes.map(b => chestSeconds(b)));
+      if (wait) p.ink('最快 ' + chestClock(wait) + ' 后可开箱', 450, 854, 37, cyan, 690);
+      else {
+        const ready = s.islands.boxes.filter(box=>!chestSeconds(box)).length;
+        p.button(176, 799, 548, 94, s.islands.pending ? '领取旧宝箱' : ready+' 箱可开 · 去开箱', () => {
+          if (p.now-this.since < 240) return;
+          this.close();
+          open('boxes');
+        },'aqua',40);
+      }
+      if (skip) {
+        const reason = stamp ? '不掉箱继续，达标照拿印章' :
+          !replay ? '本场可不掉箱，星星和首通奖励照拿' :
+          s.islands.m1.stars[this.fullSlot] === 7 ? '本关已满星，重打不重复发首通奖励' :
+          '不掉箱也能补星，首通奖励不重复发';
+        p.ink(reason, 450, 932, 38, yellow, 730);
+        p.ink(stamp ? s.names[s.hero] + '回访 · ' + stamp.tip :
+          guarantee ? '本场无金箱，史诗保底顺延至本馆下个金箱' :
+            '本场获胜不领' + skippedBox + '，已有四箱不变',
+          450, 993, 31, white, 721);
+        if (trial) p.button(101, 1197, 698, 104, '免费借装一场 · 不掉箱', () => {
+          if (p.now-this.since < 240) return;
+          this.close();
+          proceed(true);
+        }, 'aqua', 41);
+      }
       p.button(
         90,
-        1034,
-        338,
+        skip ? 1060 : 1034,
+        skip ? 281 : 338,
         ui.buttonH,
-        '留在本关',
-        () => this.close(),
+        skip ? '返回' : '留在本关',
+        () => { this.close(); if (skip) back(); },
         'blue',
-        ui.button,
+        skip ? 44 : ui.button,
       );
       p.button(
-        464,
-        1034,
-        345,
+        skip ? 393 : 464,
+        skip ? 1060 : 1034,
+        skip ? 417 : 345,
         ui.buttonH,
-        '返回海图',
+        skip ? '不掉箱继续' : '返回',
         () => {
+          if (skip && p.now-this.since < 240) return;
           this.close();
-          back();
+          if (skip) proceed(false);
+          else back();
         },
         'gold',
         ui.button,
       );
     } else if (this.mode === 'road' || this.mode === 'album') {
-      if (this.mode === 'album') this.cabinet(p, s, t);
-      else this.road(p, s, t);
+      if (this.mode === 'album') this.cabinet(p, s, t, open);
+      else this.road(p, s, t, arrive);
     } else if (this.mode === 'choice' || this.mode === 'received') {
       if (this.mode === 'choice') this.choice(p, s, t);
       else this.received(p, s, t);
@@ -617,47 +745,16 @@ export class M1Isles {
         const arriveCard = enter((t - 155) / 310);
         g.globalAlpha *= arriveCard;
         g.translate(0, 31 * (1 - arriveCard));
-        shell(p, 65, 1275, 770, 282);
-        const badge = gymIsland(next);
-        if (badge === 1) {
-          const g = p.g;
-          g.save();
-          g.translate(217, 1339);
-          g.rotate(0.08);
-          for (let i = 0; i < 3; i++)
-            p.shape(
-              [
-                [-104, i * 14 - 12],
-                [-30, i * 14 - 18],
-                [-30, i * 14 - 9],
-              ],
-              '#ffe072',
-            );
-          p.shape(
-            [
-              [-14, -54],
-              [46, -54],
-              [8, -9],
-              [42, -9],
-              [-43, 56],
-              [-19, 8],
-              [-53, 8],
-            ],
-            p.grad(0, -51, 0, 48, '#fffda1', '#ffdc14', '#f99600'),
-            edge,
-            8,
-          );
-          p.shape(
-            [
-              [-11, -49],
-              [31, -49],
-              [-20, -28],
-            ],
-            '#ffffff9d',
-          );
-          g.restore();
-        } else icon(p, 'trophy', badge, 207, 1340, 103);
-        p.ink('下一站 · ' + gymTitle(next), 522, 1341, ui.button, white, 466);
+        playCard(p, 1189, 210);
+        const invitation = nextInvitation(s, next);
+        p.ink(invitation?.line ?? travelLines[next],450,1240,34,yellow,672);
+        if (invitation) {
+          p.circle(189,1337,63,'#ffe66d',edge,6);
+          matchFace(p,invitation.hero,189,1337,110);
+        } else icon(p,'trophy',next<6?next:next+6,194,1340,109);
+        p.ink('下一站 · '+gymTitle(next),522,1316,41,white,491);
+        const reward = invitation?.unlock ?? (next===3 ? '风铃岛奖杯' : checkpoints[next]);
+        p.text('通关 · '+reward,522,1362,32,edge,505);
         p.button(
           153,
           1412,
@@ -716,7 +813,7 @@ export class M1Isles {
     g.restore();
   }
 
-  private road(p: Paint, s: ScreenState, t: number) {
+  private road(p: Paint, s: ScreenState, t: number, arrive: (gym: number, enter: boolean) => void) {
     const gym = this.gym,
       m = s.islands.m1,
       n = starCount(m, gym);
@@ -734,7 +831,9 @@ export class M1Isles {
       p.ink(gymTitle(gym), 412, 229, ui.section, white, 222);
       p.ink(n + '/30', 636, 229, 52, yellow, 168);
       const level = cupLevel(s.islands, gym);
-      const benefit = level === 2 ? '满星 · 木 / 银 / 金箱多 2 / 4 / 8 球'
+      const benefit = s.islands.deferredGold & (1 << gym)
+        ? '留出箱位再胜第 10 关，金箱必出史诗'
+        : level === 2 ? '满星 · 木 / 银 / 金箱多 2 / 4 / 8 球'
         : level ? '本馆开箱有加成 · 再得 '+(30-n)+' 星翻倍'
         : '再过 '+(10-s.islands.cleared[gym])+' 关夺杯 · 开箱多得冠军球';
       p.ink(benefit,450,321,32,'#fff3b3',675);
@@ -768,54 +867,55 @@ export class M1Isles {
       p.circle(68, cy, 22, lit ? '#ffeb30' : '#effaff', lit ? '#fffabc' : edge, 5);
       if (lit) p.circle(68, cy, 17, '#ffe121', '#fffef1', 3);
       g.translate(26 * (1 - v), 0);
-      p.panel(101, cy - 70, 765, 144, 35, '#06205188');
+      p.panel(101, cy - 69, 765, 144, 35, '#06205188');
       p.panel(
         101,
-        cy - 73,
+        cy - 72,
         765,
         144,
         35,
         lit
-          ? p.grad(0, cy - 73, 0, cy + 71, '#fff784', '#ffd927', '#ffb70c')
-          : p.grad(0, cy - 73, 0, cy + 71, '#103d86eb', '#02184ef5'),
+          ? p.grad(0, cy - 72, 0, cy + 72, '#fff784', '#ffd927', '#ffb70c')
+          : p.grad(0, cy - 72, 0, cy + 72, '#103d86eb', '#02184ef5'),
         lit ? '#fffbd1' : '#7fcafc',
         lit ? 6 : 3,
       );
       g.shadowBlur = 0;
       if (lit) p.veil(102, cy - 44, 204, 88);
-      icon(p, 'sys', 1, 158, cy - 1, 66);
-      p.ink(level, 236, cy - 1, 56, white, 77);
+      icon(p, 'sys', 1, 158, cy, 62);
+      p.ink(level, 232, cy + 2, 53, white, 77);
       // Keep pale trails visible against the gold claim row.
-      if (lit && level === 25) p.veil(285, cy - 49, 186, 96);
-      paintReward(p, reward, 377, cy - 2, 127);
-      if (level === 30) icon(p, 'trophy', gym + 6, 427, cy + 31, 67);
+      if (lit && level === 25) p.veil(278, cy - 53, 169, 106);
+      rewardSlot(p, reward, 361, cy, 124);
+      if (level === 30) icon(p, 'trophy', gym + 6, 409, cy + 32, 53);
       const lines = reward.label.replace('装备自选', '自选').split(' ');
-      const x = ready ? 553 : 583;
+      const x = ready ? 548 : 578;
       lines.forEach((line, j) =>
-        p.ink(line, x, cy + (j - (lines.length - 1) / 2) * 51, 42, ready ? white : '#c0dbfa', ready ? 190 : 239),
+        p.ink(line, x, cy + 1 + (j - (lines.length - 1) / 2) * 47, 39, ready ? white : '#c0dbfa', ready ? 196 : 247),
       );
       if (ready) {
         const select = () => this.select(s, level);
-        p.hit(101, cy - 73, 765, 144, select);
+        p.hit(101, cy - 72, 765, 144, select);
         p.button(666, cy - 53, 180, 103, '领取', select, 'gold', ui.section);
         if (lit) twinkle(p, 816, cy - 32, 26, t, 530);
-      } else icon(p, 'sys', picked ? 7 : 8, 792, cy - 2, picked ? 84 : 75);
+      } else icon(p, 'sys', picked ? 7 : 8, 792, cy, picked ? 74 : 76);
       g.restore();
     });
     if (bonus) {
       p.button(ui.margin, 1404 + p.edge, 216, 139, '返回', () => this.back(), 'blue', ui.button);
       p.button(268, 1404 + p.edge, 596, 139, '首通 · 稀有装备自选', () => this.select(s, 0), 'gold', ui.section);
-    } else
-      p.button(
-        110,
-        1404 + p.edge,
-        680,
-        139,
-        this.fromAlbum ? '返回奖杯' : '返回海岛',
-        () => this.back(),
-        'blue',
-        ui.button,
-      );
+    } else {
+      const revisit = s.islands.cleared[gym] === 10 && n < 30;
+      const label = this.origin?.label ?? (this.fromAlbum ? '返回奖杯' : '返回海岛');
+      p.button(revisit ? ui.margin : 110, 1404 + p.edge, revisit ? 430 : 680, 139, label, () => this.back(), 'blue', ui.button);
+      if (revisit) {
+        const target = starRouteLabel(revisitSlot(m.stars, gym), gym);
+        p.button(484, 1404 + p.edge, 380, 139, target, () => {
+          this.close();
+          arrive(gym, true);
+        }, 'gold', ui.button);
+      }
+    }
   }
 
   private partChanged = -Infinity;
@@ -984,8 +1084,8 @@ export class M1Isles {
           ? this.wish
             ? '心愿达成 · 已入库'
             : '已存入装备'
-          : reward.kind === 'sticker'
-            ? '已收入贴纸册'
+          : reward.id === 'draw-ticket'
+            ? '到贴纸页抽取 1 张'
             : '已收入收藏';
       p.ink(desc, 450, 1250, ui.section, yellow, 527);
     }
@@ -993,7 +1093,7 @@ export class M1Isles {
     p.button(125, 1398 + 0.77 * p.edge, 650, 146, '收下奖励', () => this.back(), 'gold', ui.button);
   }
 
-  private cabinet(p: Paint, s: ScreenState, t: number) {
+  private cabinet(p: Paint, s: ScreenState, t: number, open: (page:Page)=>void) {
     const start = this.elite ? 6 : 0,
       count = this.elite ? 4 : 6;
     const completed = s.islands.cleared.slice(start, start + count).filter((n) => n === 10).length;
@@ -1001,20 +1101,12 @@ export class M1Isles {
     if (!painted) p.backplate(this.elite ? 'night' : 'book');
     p.shiftY(-p.edge, () => {
       icon(p, 'heading', 2, 450, 141, 601 * enter(t / 300));
-      // Both labels are real touch targets on one silk tab.
-      drawRibbon(p, '', 450, 277, 500);
-      p.actionText('主岛', 364, 276, ui.section, 106);
-      p.ink('/', 450, 276, ui.section, white);
-      p.actionText('精英', 536, 276, ui.section, 106);
-      const marker = this.elite ? 536 : 364;
-      p.panel(marker - 47, 304, 94, 5, 3, '#ffe666');
-      p.hit(245, 239, 204, 96, () => {
-        this.elite = false;
-        this.since = -1;
-      });
-      p.hit(451, 239, 204, 96, () => {
-        this.elite = true;
-        this.since = -1;
+      ['主岛', '精英'].forEach((label, i) => {
+        const elite = i === 1;
+        p.button(202 + 254 * i, 241, 242, 96, label, () => {
+          this.elite = elite;
+        }, this.elite === elite ? 'gold' : 'dark', 43);
+        if(waitingPrize(s.islands,elite?'eliteCups':'cups'))p.circle(428+254*i,246,17,'#eb294a',white,4);
       });
     });
     const ledges = this.elite ? [744, 1153] : [619, 914, 1212];
@@ -1070,6 +1162,8 @@ export class M1Isles {
         p.g.restore();
       } else icon(p, 'trophy', cup, x, ty + 11 * (1 - v), size * v, alpha);
       if (!owned) icon(p, 'sys', known ? 2 : 8, x, ty + 15, 64);
+      if (s.islands.deferredGold & (1 << gym))
+        icon(p, 'sys', 12, x - (this.elite ? 123 : 113), cy - 78, 84);
       if (ready) {
         const px = x + (this.elite ? 123 : 113);
         const rise = p.motion ? Math.sin(t / 205 - i) * 5 : 0;
@@ -1101,15 +1195,24 @@ export class M1Isles {
     const mastered = s.islands.cleared.slice(start,start+count).filter((_,i)=>cupLevel(s.islands,start+i)===2).length;
     const center = 1335 + p.edge * 0.37;
     p.veil(0, center - 69, 900, 137);
-    p.ink('奖杯 '+completed+'/'+count+'     满星 '+mastered+'/'+count,450,center - 29,42,yellow,701);
-    p.ink('夺杯后木 / 银 / 金箱多 1 / 2 / 4 球 · 满星翻倍',450,center + 30,31,white,749);
+    const track=this.elite?'eliteCups':'cups';
+    const rows=prizeSteps(s.islands,track);
+    const claim=rows.find(r=>r.ready&&!r.taken), next=claim??rows.find(r=>!r.taken);
+    p.ink('奖杯 '+completed+'/'+count+'    满星 '+mastered+'/'+count,312,center-26,39,yellow,497);
+    const deferred=s.islands.deferredGold & (((1 << count) - 1) << start);
+    const sample=next?choices(s,next)[0]:undefined;
+    const label=next ? sample ? (next.part===3?'满星自选史诗套装':next.goal+' 杯 · 自选史诗'+gearParts[next.part])+' + '+next.balls+' 球'
+      : next.title+' · 冠军网球 ×'+prizeBalls(next,[])
+      : '夺杯礼已领齐 · 开箱永久加成';
+    p.ink(this.elite && tourStars(s.islands.m1)===300?'巡回赛金杯 · 300 星':deferred?'留出箱位再胜馆主，金箱必出史诗':label,312,center+28,32,white,516);
+    p.button(594,center-51,255,102,claim?'领取大奖':'夺杯礼',()=>open(track),claim?'gold':'blue',39);
     p.button(168, 1426 + p.edge * 0.68, 564, ui.buttonH + 10, '返回海图', () => this.back(), 'blue', ui.button);
   }
   private finale(
     p: Paint,
     s: ScreenState,
     t: number,
-    open: (page: Page) => void,
+    open: (page: Page, visitHero?: number) => void,
     arrive: (gym: number, enter: boolean) => void,
   ) {
     const master = this.mode === 'master',
@@ -1178,7 +1281,8 @@ export class M1Isles {
       else if (!grand) drawRibbon(p, name, 450, 238, 394);
     });
     if (grand) {
-      const stars = s.islands.cleared.reduce((total, _, i) => total + starCount(s.islands.m1, i), 0);
+      const stars = tourStars(s.islands.m1);
+      coconut(p, stars === 300, 688, 903, 201 * enter((t - 260) / 320));
       const summary = enter((t - 260) / 320);
       p.g.save();
       p.g.globalAlpha *= summary;
@@ -1188,6 +1292,7 @@ export class M1Isles {
       p.ink('10 / 10', 703, 1134, ui.section, white, 320, 'right');
       p.rect(158, 1193, 584, 3, '#8bdcff63');
       p.ink('挑战星', 193, 1265, ui.body, cyan, 270, 'left');
+      p.ink('「我的冠军椰子，怎么插了六根吸管？」',450,1370,35,white,790);
       p.ink(
         Math.round(stars * enter((t - 310) / 590)) + ' / 300',
         703,
@@ -1216,11 +1321,11 @@ export class M1Isles {
         footer,
         535,
         ui.buttonH,
-        stars < 300 ? '继续收星' : '查看奖杯',
+        stars < 300 ? '继续收星' : '查看金杯',
         () => {
           if (stars === 300) {
             this.close();
-            this.album(gym);
+            open('album');
             return;
           }
           const missing = s.islands.cleared.findIndex((_, i) => starCount(s.islands.m1, i) < 30);
@@ -1268,28 +1373,38 @@ export class M1Isles {
           268,
         );
       p.ink(elite ? '冠军网球 ×60' : reward.label, 450, 1313, ui.section, yellow, 660);
-      if (!this.error) p.ink('满星 · 本馆开箱加成翻倍',450,1379,33,white,655);
+      const golden = next < 0 && tourStars(s.islands.m1) === 300;
+      if (golden) coconut(p, true, 684, 1144, 177);
+      const loan = s.islands.offers.loan;
+      const borrowed = ready && loan?.hero === s.hero && loan.id % 3 === 0 &&
+        exclusiveGoods.some(item => item.id === reward.id && item.slot === 'racket');
+      const benefit = golden ? '黄金椰子已入册 · 本馆开箱加成翻倍' :
+        borrowed ? '开箱加成翻倍 · 换外观保留试用属性' : '满星 · 本馆开箱加成翻倍';
+      if (!this.error) p.ink(benefit,450,1379,33,white,718);
       p.g.restore();
       const defer = this.voyageAfter && ready;
-      if (defer) p.button(ui.margin, footer, 311, ui.buttonH, '稍后领取', onward, 'blue', ui.button);
-      p.button(
-        defer ? 363 : 150,
-        footer,
-        defer ? 501 : 600,
-        ui.buttonH,
-        ready ? (reward.kind === 'skin' ? '领取外观' : '领取奖励') : '继续',
-        () => {
-          if (ready && !s.claimPrize(gym, 30)) {
-            this.error = '领取未完成，请稍后重试';
-            return;
-          }
-          onward();
-        },
-        'gold',
-        ui.button,
-      );
+      const claim = (equip: boolean) => {
+        if (ready && !s.claimPrize(gym, 30, undefined, equip)) {
+          this.error = '领取未完成，请稍后重试';
+          return;
+        }
+        onward();
+      };
+      if (ready && reward.kind === 'skin') {
+        if (defer) p.button(ui.margin, footer, 217, ui.buttonH, '稍后领', onward, 'dark', ui.section);
+        p.button(defer ? 270 : ui.margin, footer, defer ? 205 : 311, ui.buttonH, '仅领取', () => claim(false), 'blue', ui.section);
+        p.button(defer ? 492 : 363, footer, defer ? 372 : 501, ui.buttonH, '领取并使用', () => claim(true), 'gold', ui.button);
+      } else {
+        if (defer) p.button(ui.margin, footer, 311, ui.buttonH, '稍后领取', onward, 'blue', ui.button);
+        p.button(defer ? 363 : 150, footer, defer ? 501 : 600, ui.buttonH, ready ? '领取奖励' : '继续', () => claim(false), 'gold', ui.button);
+      }
     } else {
-      const gifts: Prize[] = [...firstGifts(gym), { kind: 'sys', index: 12, label: '黄金宝箱' }];
+      const heldGold = !!(s.islands.deferredGold & (1<<gym));
+      const gifts: Prize[] = [...firstGifts(gym)];
+      // Show the earned cup even when a full tray deferred the boss drop.
+      const finale = next < 0;
+      if (gym >= 7) gifts.push({kind:'trophy', index:finale ? 16 : cup, label:finale ? '巡回赛金杯' : '精英奖杯'});
+      if(!heldGold) gifts.push({kind:'sys',index:12,label:'黄金宝箱'});
       const reveal = enter((t - 210) / 275);
       const pick = available.includes(0);
       const offset = 0.54 * p.edge;
@@ -1299,7 +1414,7 @@ export class M1Isles {
       p.veil(0, 997, 900, 70);
       const doubled = cupLevel(s.islands, gym) === 2;
       p.ink('本馆木 / 银 / 金箱多 '+(doubled ? '2 / 4 / 8' : '1 / 2 / 4')+' 球',450,1032,35,yellow,650);
-      p.ink('首通奖励', 450, 1111, 40);
+      p.ink(heldGold?'本馆下次金箱保底史诗':'首通奖励', 450, 1111, 40,white,795);
       gifts.forEach((reward, i) => {
         const x = 450 + 192 * (i - (gifts.length - 1) / 2);
         const v = enter((t - 400 - i * 82) / 250);
@@ -1315,19 +1430,39 @@ export class M1Isles {
             twinkle(p, x + 53, y - 37, 28, t, 612);
             if (v > 0.8) p.hit(x - 78, y - 78 + offset, 156, 156, () => this.select(s, 0));
           }
-        } else paintReward(p, reward, x, y, 137);
+        } else rewardSlot(p, reward, x, y, 137);
         p.g.restore();
       });
-      const newFace = avatarCatalog.find(a => a.gym === gym);
-      const note = newFace ? (!gym ? '冠军商店开启 · ' : '') + '解锁' + newFace.name + '头像' : gifts.map((r) => r.label).join(' · ');
+      const newFace = avatarCatalog.find(a => a.gym === gym && s.circuit.xp[a.id]<100);
+      const unlockedMode = checkpoints[gym];
+      const arena = (gym === 2 || gym === 5) && this.showArena;
+      const kind = gym === 1 ? 'special' : gym === 4 ? 'revenge' : undefined;
+      const show = this.showChallenge;
+      const reunion = gym === 3 && pendingVisit(s, 4);
+      const preview = arena || (reunion ? () => open('album', 5) :
+        kind && show && s.islands.cleared[gym] === 10
+          ? (source: Button) => show(kind, source) : undefined);
+      const run = s.islands.arena;
+      const pending = arena && running(run) && run.week >= arenaWeek();
+      const note = '解锁导师、冠军商店' + (newFace ? '、' + newFace.name + '头像' : '');
       laurels(p, 450, 1341, 296);
-      p.ink(note, 450, 1344, ui.body, yellow, 528);
+      const unlock = pending && gym === 5 && run.length === 3 ? '六场擂台已解锁 · 下轮生效' :
+        gym === 0 ? note : gym < 6 ?
+        unlockedMode+(gym===3?'':'开启')+(newFace?' · '+newFace.name+'头像':'') :
+        gym === 6 ? checkpoints[6]+'已入手' :
+        finale ? '巡回赛金杯已入册' :
+        next === gym+1 ? unlockedMode+'开启' : '下一站 · '+gymTitle(next);
+      p.ink(unlock, 450, 1344, ui.body, yellow, 528);
       p.g.restore();
       if (pick) p.button(36, footer, 303, ui.buttonH, ready ? '看大师奖杯' : '先启程', onward, 'blue', 43);
+      else if (preview) {
+        p.button(36, footer, 303, ui.buttonH, pending ? '继续擂台' : reunion ? '星璃回访' : unlockedMode, () => preview(source), 'blue', 46);
+        const source = p.targets[p.targets.length - 1];
+      }
       p.button(
-        pick ? 355 : 185,
+        pick || preview ? 355 : 185,
         footer,
-        pick ? 509 : 530,
+        pick || preview ? 509 : 530,
         ui.buttonH,
         pick ? '自选稀有装备' : ready ? '查看大师奖杯' : next < 0 ? '查看总成绩' : '启程',
         pick ? () => this.select(s, 0) : onward,

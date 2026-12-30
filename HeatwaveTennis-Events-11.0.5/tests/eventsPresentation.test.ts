@@ -43,10 +43,16 @@ it('draws just the scoring side, also on deuce and ace', () => {
       expect(depth()).toBe(0);
     }
 });
-it('keeps a single animated portrait through both transitions and results', () => {
+it.each([false,true])('keeps a single animated portrait through both transitions and results, champion = %s', champion => {
   const s = new Match();
   s.home();
   s.hero = 4;
+  // Imported careers can have all players without the island progress ribbon.
+  s.circuit.xp.fill(1);
+  if (champion) {
+    s.islands.cleared.fill(10);
+    s.islands.m1.stars.fill(7);
+  }
   const { g, depth } = canvas();
   const img = {} as CanvasImageSource;
   const winArt = {} as CanvasImageSource;
@@ -67,18 +73,22 @@ it('keeps a single animated portrait through both transitions and results', () =
     return calls[0];
   };
   const home = draw(1200);
-  expect(home[6]).toBe(714);
-  ui.pointer('down', 270, 1054, 1);
-  ui.pointer('up', 270, 1054, 1);
+  expect(home[6]).toBe(champion ? 700 : 738);
+  expect(home[4]).toBe(1098 + home[6] * .028 - 1142);
+  ui.pointer('down', 270, 1190, 1);
+  ui.pointer('up', 270, 1190, 1);
   const mid = draw(1435);
   expect(mid[2]).toBe(1435);
   const picked = draw(1700);
-  // X moves left, feet recede toward the court horizon, and the same actor shrinks.
+  // Both routes start on the ball plane and move the player back into the picker.
   for (const index of [3, 4, 6]) {
     expect(mid[index]).toBeLessThan(home[index]);
     expect(picked[index]).toBeLessThan(mid[index]);
   }
-  expect(picked[6]).toBeCloseTo(home[6] * 0.8);
+  expect(picked[4]).toBeCloseTo(1028 + 560 * .028 - 1142);
+  expect(mid[4]).toBeGreaterThan(Math.min(home[4],picked[4]));
+  expect(mid[4]).toBeLessThan(Math.max(home[4],picked[4]));
+  expect(picked[6]).toBeCloseTo(560);
   ui.key('Escape');
   const reversing = draw(1935);
   const returned = draw(2200);
@@ -101,6 +111,7 @@ it('keeps a single animated portrait through both transitions and results', () =
 it('keeps the player controls aligned with touch on tall and short screens after a resize', () => {
   const s = new Match();
   s.home();
+  s.islands.cleared[0] = 10;
   const { g, depth } = canvas();
   const ui = createUI({}, (command, value) => {
     if (command === 'hero') s.hero = Number(value);

@@ -35,6 +35,21 @@ export function loadPack(name: string) {
   return pending;
 }
 
+// Lite game files are available after their subpackage has loaded.
+// Omit encoding so the native host returns the original ArrayBuffer.
+export async function readPackBytes(filePath: string) {
+  await loadPack(filePath.split('/')[0]);
+  const fs = mini.getFileSystemManager?.();
+  if (!fs) throw Error('无法访问分包文件 ' + filePath);
+  return bounded<ArrayBuffer>((resolve, reject) =>
+    fs.readFile({
+      filePath,
+      success: ({ data }) => resolve(data),
+      fail: (e) => reject(new Error(e.errMsg || '读取分包失败 ' + filePath)),
+    }),
+  );
+}
+
 export async function fetchAsset(url: string) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90000);

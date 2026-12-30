@@ -116,16 +116,15 @@ it.each([30, 60, 90, 120, 144])('advances flight, stamina and positions on one c
   }
   expect(game.ball).toBe(shot);
   expect(game.x).toBeGreaterThan(0.2);
-  expect(shot.stop).toBe(0.38);
-  expect(shot.slowSpan).toBe(0.155);
+  expect(shot.stop).toBe(0.16);
+  expect(shot.slowSpan).toBeUndefined();
   const lost = frames / hz - shot.stop - shot.age;
-  expect(lost).toBeGreaterThan(0.035);
-  expect(lost).toBeLessThan(0.065);
+  expect(lost).toBeCloseTo(0, 8);
   expect(game.stat.ult).toBe(1);
   expect(game.turns).toBe(1);
   expect(game.score).toEqual([0, 0]);
   game.ball.age = 0;
-  expect(game.matchDelta(0.0001) / 0.0001).toBeCloseTo(0.44, 5);
+  expect(game.matchDelta(0.0001) / 0.0001).toBeCloseTo(1, 5);
 });
 
 it('replicates the reflection and rotates the banner without carrying over the old slow motion', () => {
@@ -141,7 +140,7 @@ it('replicates the reflection and rotates the banner without carrying over the o
   expect(host.energy).toEqual([0, 0]);
   expect(host.ball.reflected).toBe(true);
   expect(host.focus).toMatchObject({ who: 1, id: 5, banner: 0.72, elapsed: 0 });
-  expect(host.ball.slowSpan).toBe(0.21);
+  expect(host.ball.slowSpan).toBeUndefined();
   for (let i = 1; i <= 27; i++) {
     room.step(idle);
     if (i % 3) continue; // Snapshots can skip ticks during network jitter.
@@ -157,8 +156,8 @@ it('replicates the reflection and rotates the banner without carrying over the o
       expect(game.ball.z).toBeCloseTo(seat ? -host.ball.z : host.ball.z);
     }
   }
-  expect(host.ball.stop).toBe(0.15);
-  expect(host.ball.age).toBeCloseTo(0.235, 2);
+  expect(host.ball.stop).toBe(0.08);
+  expect(host.ball.age).toBeCloseTo(0.37, 8);
   hit(host, 0, 0);
   expect(host.focus).toBeNull();
   expect(host.ball.cutIn).toBe(false);

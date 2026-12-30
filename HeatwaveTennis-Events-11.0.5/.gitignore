@@ -7,6 +7,7 @@ coverage/
 review-*/
 playwright-report/
 test-results/
+qa-output/
 backup/
 balance-review/
 finalProof/
@@ -22,6 +23,8 @@ __pycache__/
 Thumbs.db
 
 # Android 和微信本地配置
+dist-wx-lite/
+review-wx-lite/
 Android/out/
 Android/verification.txt
 Android/local.properties

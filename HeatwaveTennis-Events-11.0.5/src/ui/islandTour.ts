@@ -1,9 +1,12 @@
+import { waitingPrize } from '../core/passport';
 import { islandNames, islandColors, gymTitle, gymIsland, unlocked } from '../core/islandTour';
 import { islandPoint, stagePoint, scrollFor, scrollMax, type IslandView } from '../islands/layout';
+import { revisitSlot } from '../core/m3Career';
 import { starCount, unlockedPrize } from '../core/m1';
-import { M1Isles, rewardRail, stageCard } from './m1Isles';
+import { SeaChallenges } from './m2Voyage';
+import { introLength, islandIntro } from './islandIntro';
+import { type PrizeOrigin, M1Isles, rewardRail, stageCard } from './m1Isles';
 import { icon, ui } from './m1Style';
-import { drawChestEntry } from '../chests';
 import type { Command, Page, ScreenState } from './types';
 import { Paint, white, yellow } from './paint';
 
@@ -52,11 +55,39 @@ const focus = (stage: boolean, index: number) =>
   stage ? 620 - stagePoint(index, 0).y : scrollFor(false, index);
 const bound = (stage: boolean, y: number) => Math.max(stage ? -600 : 0, Math.min(scrollMax(stage), y));
 export class Voyage {
-  private sheets = new M1Isles();
+  readonly sea = new SeaChallenges();
+  // Returning from a newly unlocked challenge preview resumes the ceremony.
+  private sheets = new M1Isles(
+    source => this.sea.showArena(source),
+    (kind, source) => this.sea.show(kind, source),
+  );
+  private beat = -1;
+  private spokenAt = -1;
+  get introducing() { return this.beat >= 0; }
+  welcome(s: ScreenState) {
+    if (!s.islands.m1.introSeen && !s.islands.cleared[0] && !s.islands.losses[0]) {
+      this.beat = 0;
+      this.spokenAt = -1;
+    }
+  }
+  nextLine(s: ScreenState, open: (page: Page) => void, skip = false) {
+    if (!this.introducing) return;
+    this.spokenAt = -1;
+    if (!skip && ++this.beat < introLength) return;
+    this.beat = -1;
+    s.islands.m1.introSeen = true;
+    s.saveIsland();
+    open('stages');
+  }
   get overlay() {
-    return !!this.sheets.mode;
+    return this.introducing || !!this.sea.active || !!this.sheets.mode;
   }
   backOverlay() {
+    if (this.sea.active) { this.sea.back(); return true; }
+    if (this.introducing) {
+      this.beat = -1;
+      return true;
+    }
     return this.sheets.back();
   }
   celebrate(gym: number, master: boolean) {
@@ -67,9 +98,9 @@ export class Voyage {
     this.advanced = false;
     this.sheets.celebrate(gym, master);
   }
-  rewards(gym: number) {
+  rewards(gym: number, origin?: PrizeOrigin) {
     this.stop();
-    this.sheets.rewards(gym);
+    this.sheets.rewards(gym, origin);
   }
   album(gym: number) {
     this.stop();
@@ -92,12 +123,16 @@ export class Voyage {
   private cardAt = 0;
   init(s: ScreenState, slot = -1, advanced = false) {
     this.sheets.close();
+    this.sea.close();
+    this.beat = -1;
     this.activeSlot = -1;
     this.advanced = advanced;
     this.advanceAt = -1;
     const next = s.islands.cleared.findIndex((n) => n < 10);
-    this.gym = slot < 0 || !unlocked(s.islands, Math.floor(slot/10)) ? (next < 0 ? 9 : next) : Math.floor(slot / 10);
-    this.node = Math.min(9, s.islands.cleared[this.gym]);
+    const replay = slot < 0 && next < 0 ? revisitSlot(s.islands.m1.stars) : -1;
+    this.gym = replay >= 0 ? Math.floor(replay / 10) :
+      slot < 0 || !unlocked(s.islands, Math.floor(slot/10)) ? (next < 0 ? 9 : next) : Math.floor(slot / 10);
+    this.node = replay >= 0 ? replay % 10 : Math.min(9, s.islands.cleared[this.gym]);
     this.offsets = [scrollFor(false, gymIsland(this.gym)), focus(true, this.node)];
     this.stop();
     this.until = 0;
@@ -106,6 +141,11 @@ export class Voyage {
   stop() {
     this.aim = null;
     this.speed = 0;
+  }
+  visit(s: ScreenState, slot: number) {
+    this.init(s, slot);
+    this.node = Math.min(slot % 10, s.islands.cleared[this.gym], 9);
+    this.offsets[1] = focus(true, this.node);
   }
   private jump(stage: boolean, i: number) {
     this.speed = 0;
@@ -138,7 +178,7 @@ export class Voyage {
     }
     if (s.islands.pending || s.islands.boxes.length >= 4) {
       this.stop();
-      this.sheets.full();
+      this.sheets.full(this.gym * 10 + this.node);
       return;
     }
     if (this.taken) return;
@@ -151,9 +191,16 @@ export class Voyage {
     stage: boolean,
     held: boolean,
     act: Command,
-    open: (page: Page) => void,
+    open: (page: Page, visitHero?: number) => void,
     back: () => void,
   ) {
+    if (this.sea.active) return this.sea.draw(p, s, act, back);
+    if (this.introducing) {
+      if (this.spokenAt < 0) this.spokenAt = p.now;
+      islandIntro(p, s, this.beat, p.now - this.spokenAt,
+        () => this.nextLine(s, open), () => this.nextLine(s, open, true));
+      return;
+    }
     const fi = Number(stage),
       dt = Math.min(50, p.now - this.last);
     this.last = p.now;
@@ -217,10 +264,7 @@ export class Voyage {
         this.node = Math.min(9, s.islands.cleared[gym]);
         if (enter) {
           this.offsets[0] = focus(false, gymIsland(gym));
-          if (s.islands.cleared[gym] === 10) {
-            const i = s.islands.m1.stars.slice(gym * 10, gym * 10 + 10).findIndex((bits) => bits !== 7);
-            if (i >= 0) this.node = i;
-          }
+          if (s.islands.cleared[gym] === 10) this.node = revisitSlot(s.islands.m1.stars, gym) % 10;
           this.proceed(s, false, act, open);
         } else if (this.sheets.mode === 'sail') {
           this.stop();
@@ -354,11 +398,19 @@ export class Voyage {
         g.restore();
       }
       p.actionText(stage ? gymTitle(this.gym) : '海岛巡回赛', 450, 80, ui.title, stage ? 410 : 523);
+      if(!stage && waitingPrize(s.islands,'week')){
+        const down=p.hit(731,8,147,146,()=>open('week'));
+        icon(p,'sys',6,806,down?66:60,92);
+        p.ink('七日礼',806,121,32,white,142);
+        p.circle(852,31,16,'#ef294e',white,4);
+      }
     });
     const rewards = () => this.rewards(this.gym);
     if (stage) {
       p.shift(26 * p.entry(55), -p.edge - 8 * p.entry(55), () => {
-        portrait(p, island, 799, 90, 111, true);
+        if (this.sea.available(s, true))
+          this.sea.entry(p, s, 804, 85, () => portrait(p, island, 804, 75, 111, true));
+        else portrait(p, island, 799, 90, 111, true);
         const elite = island < 4 && unlocked(s.islands, island + 6);
         if (elite)
           p.button(
@@ -384,14 +436,6 @@ export class Voyage {
       });
     } else {
       p.shift(26 * p.entry(55), -p.edge - 8 * p.entry(55), () => {
-        const down = p.hit(740, 18, 145, 141, () => open('boxes'));
-        const full = s.islands.boxes.length >= 4 || !!s.islands.pending;
-        if (full) {
-          const wave = p.motion ? (1 + Math.sin(p.now / 205)) / 2 : 0.5;
-          const radius = 77 + 8 * wave;
-          p.circle(810, 89, radius, '#ffbc3c6e', '#fff064', 4 + 3 * wave);
-        }
-        drawChestEntry(p, 810, down ? 94 : 89, 138, s.islands.boxes.length);
         const pressed = p.hit(30, 160, 204, 104, () => this.album(this.gym));
         p.panel(35, 168, 188, 78, 36, '#102659', edge, 6);
         p.panel(
@@ -406,29 +450,34 @@ export class Voyage {
         );
         icon(p, 'trophy', 16, 78, 199, 95);
         p.ink('奖杯', 166, 200, ui.body);
+        if(waitingPrize(s.islands,'cups')||waitingPrize(s.islands,'eliteCups'))p.circle(213,167,16,'#ef294e','#ffffff',4);
         rewardRail(p, s, this.gym, 255, 164, 597, rewards);
       });
       p.shiftY(p.edge + 34 * p.entry(60), () => {
         p.panel(18, 1410, 864, 167, 49, '#08173c', edge, 7);
         p.panel(24, 1414, 852, 150, 43, p.grad(0, 1414, 0, 1560, '#2452a0', '#071839'), '#83c8fa', 5);
-        p.ink(gymTitle(this.gym), 213, 1460, ui.section, white, 337);
+        const events = this.sea.available(s, false);
+        if (events) this.sea.entry(p, s, 380, 1490);
+        const center = events ? 159 : 213;
+        p.ink(gymTitle(this.gym), center, 1460, ui.section, white, events ? 255 : 337);
         p.ink(
           s.islands.cleared.every((n) => n === 10)
             ? '巡回赛通关'
             : cleared === 10
               ? '已通关'
               : cleared + ' / 10',
-          213,
+          center,
           1523,
           ui.body,
           yellow,
         );
         p.button(
-          413,
+          events ? 478 : 413,
           1429,
-          439,
+          events ? 374 : 439,
           ui.buttonH,
-          '进入道馆',
+          cleared===10 && s.islands.cleared.every(n=>n===10) && s.islands.m1.stars[this.gym*10+this.node]!==7
+            ? '第'+(this.node+1)+'关补星' : '进入道馆',
           () => this.proceed(s, false, act, open),
           'gold',
           ui.button,
@@ -437,7 +486,7 @@ export class Voyage {
       if (s.islands.boxes.length >= 4 || s.islands.pending) {
         p.shiftY(-p.edge, () => {
           p.veil(255, 262, 645, 75);
-          p.ink('宝箱已满，点右上角开箱', 565, 299, ui.body, '#ffef81', 485);
+          p.ink(s.islands.pending ? '请回大厅领取旧宝箱' : '箱满可选择本场不掉箱', 565, 299, ui.body, '#ffef81', 485);
         });
       }
     }
@@ -446,6 +495,10 @@ export class Voyage {
       p.panel(143, y, 614, 76, 37, '#08172eef', '#55ccff', 4);
       p.ink(this.hint, 450, y + 39, ui.body, '#fff79c', 579);
     }
-    if (this.sheets.mode === 'full') this.sheets.draw(p, s, open, back, () => {});
+    if (this.sheets.mode === 'full') this.sheets.draw(p, s, open, back, () => {}, trial => {
+      if (this.taken || s.islands.pending || s.islands.boxes.length !== 4) return;
+      act(trial ? 'skipDropTrial' : 'skipDrop', this.gym * 10 + this.node);
+      this.taken = s.mode === 'play';
+    });
   }
 }

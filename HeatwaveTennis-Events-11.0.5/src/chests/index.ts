@@ -1,13 +1,15 @@
 import {
-  chestPayout,
+  chestPayout, chestSeconds, chestClock, type Chest, skipChestWait, supplyChest,
   cupBalls,
   partyBalls,
-  chestStickers,
   silverRemaining,
   silverPreview,
   upgradeSilverChest,
 } from '../core/islandTour';
-import { sponsor } from '../platform/rewarded';
+import { remaining } from '../core/m1Cosmetics';
+import { unlockedPrize } from '../core/m1';
+import { localDate } from '../core/m4Offers';
+import { offerLabel, sponsor } from '../platform/rewarded';
 import type { ScreenState } from '../ui/types';
 import { icon, ui } from '../ui/m1Style';
 import { navIcon } from '../ui/profileArt';
@@ -45,7 +47,7 @@ const tiers = ['', '木质宝箱', '白银宝箱', '黄金宝箱'];
 const outline = '#041337';
 
 /** Both navigation buttons share this exact icon. Hit areas belong to their host page. */
-export function drawChestEntry(p: Paint, x: number, y: number, size: number, count: number, drawTile = true) {
+export function drawChestEntry(p: Paint, x: number, y: number, size: number, count: number, drawTile = true, ready = true) {
   const g = p.g;
   g.save();
   g.translate(x, y);
@@ -58,8 +60,8 @@ export function drawChestEntry(p: Paint, x: number, y: number, size: number, cou
   }
   navIcon(p, 'boxes', 0, drawTile ? -4 : 0, 110);
   if (count > 0) {
-    p.circle(48, -48, 22, '#9e1441', '#fff', 4);
-    p.circle(48, -50, 20, p.grad(0, -66, 0, -36, '#ff8362', '#ff2b26', '#f01834'));
+    p.circle(48, -48, 22, ready ? '#9e1441' : '#f32f44', '#fff', 4);
+    if (ready) p.circle(48, -50, 20, p.grad(0, -66, 0, -36, '#ff8362', '#ff2b26', '#f01834'));
     p.text(count, 48, -51, 31, '#fff', 33, 'center', 900);
   }
   g.restore();
@@ -189,14 +191,15 @@ function preview(p: Paint, tier: number, t: number, enter: number, reveal: numbe
   const breath = Math.sin(idle * 0.0033) * 10;
   // Compact devices need a gap between the closed lid and the header ribbon.
   const idleSize = 588 + 42 * Math.min(1, p.edge / 110);
-  const size = (idleSize + 25 * Math.sin(rise * Math.PI)) * (0.68 + 0.32 * rise) * (1 - 0.3 * open);
-  const cy = 553 + breath * (1 - open) + 26 * (1 - rise) - 34 * open;
+  const scale = 0.85;
+  const size = scale * (idleSize + 25 * Math.sin(rise * Math.PI)) * (0.68 + 0.32 * rise) * (1 - 0.3 * open);
+  const cy = 522 + breath * (1 - open) + 26 * (1 - rise) - 34 * open;
   const orbit = -0.36 + 0.069 * Math.sin(idle * 0.0023);
   const yaw = orbit * (1 - open) - 0.082 * open + 0.45 * (1 - rise);
   const pop = clamp((reveal - 900) / 645);
   g.save();
-  g.translate(450, cy + 223 - 30 * open);
-  g.scale(1, 0.125);
+  g.translate(450, cy + scale * (223 - 30 * open));
+  g.scale(scale, scale * 0.125);
   halo(p, 0, 0, 337, accents[tier], 0.55);
   g.beginPath();
   g.ellipse(0, 0, 238 + breath, 202, 0, 0, TAU);
@@ -216,7 +219,7 @@ function preview(p: Paint, tier: number, t: number, enter: number, reveal: numbe
   if (glow > 0) {
     const flare = clamp((reveal - 600) / 290) * (1 - soft((reveal - 950) / 353));
     g.save();
-    g.translate(450 + 147 * Math.sin(yaw), cy + size * (0.041 - 0.122 * open));
+    g.translate(450 + scale * 147 * Math.sin(yaw), cy + size * (0.041 - 0.122 * open));
     g.rotate(-0.21 * Math.sin(yaw));
     g.scale(1, 0.104 + open * 0.37);
     halo(p, 0, 0, size * 0.52, '#ffdf39', 0.85 * flare);
@@ -234,7 +237,7 @@ function preview(p: Paint, tier: number, t: number, enter: number, reveal: numbe
     }
   }
 }
-function tray(p: Paint, slots: readonly number[], index: number, select?: (i: number) => void) {
+function tray(p: Paint, slots: readonly number[], index: number, select?: (i: number) => void, boxes?: readonly Chest[]) {
   const g = p.g;
   p.panel(33, 1116, 834, 287, 42, '#001139', outline, 9);
   p.panel(33, 1116, 834, 280, 42, p.grad(0, 1116, 0, 1396, '#075bbb', '#04286b'), '#97e6ff', 5);
@@ -264,8 +267,10 @@ function tray(p: Paint, slots: readonly number[], index: number, select?: (i: nu
     );
     g.restore();
     if (tier) {
-      if (p.art.m1Art) icon(p, 'sys', tier + 9, x + 85, y + 81 + (press ? 6 : 0), ui.slot);
-      else drawChest(p, tier, x + 15, y + 9 + (press ? 6 : 0), 140);
+      if (p.art.m1Art) icon(p, 'sys', tier + 9, x + 85, y + 60 + (press ? 6 : 0), 108);
+      else drawChest(p, tier, x + 30, y + 5 + (press ? 6 : 0), 110);
+      const left = chestSeconds(boxes?.[i]);
+      p.ink(left ? chestClock(left) : '可开启', x + 85, y + 132, 30, left ? '#fff' : '#aeff62', 155);
     } else {
       g.save();
       g.setLineDash?.([16, 14]);
@@ -283,7 +288,16 @@ export class ChestScreen {
   private bonus = 0;
   private perk = '';
   private selectedReward = -1;
-  private showLoot(p: Paint, page: ChestView, reveal: number, close: () => void) {
+  private stickerTip = '';
+  private receipt?: { x: number; width: number; since?: number };
+  private guardReceipt(p: Paint) {
+    const area = this.receipt;
+    if (!area) return;
+    area.since ??= p.now;
+    if (p.now - area.since >= 240) this.receipt = undefined;
+    else p.hit(area.x, ui.footerY + p.edge * .80, area.width, ui.buttonH, () => {});
+  }
+  private showLoot(p: Paint, page: ChestView, reveal: number) {
     const g = p.g,
       s = page.state;
     const ready = reveal >= OPEN_MS;
@@ -318,7 +332,7 @@ export class ChestScreen {
         highlight ? '#ffe645' : r.color || '#91ceff',
         highlight ? 7 : 3,
       );
-      if (r.id !== undefined) gearCell(p, r.id, 0, -30);
+      if (r.id !== undefined) gearCell(p, r.id, 0, -30, false);
       else r.icon ? r.icon(p, -66, -96, 132) : page.drawIcon?.(p, i, -66, -96, 132);
       if (r.id !== undefined) {
         const wished = r.id === this.wish;
@@ -376,18 +390,21 @@ export class ChestScreen {
           ? gearName(wish) + (due > 0 ? ' · 还差 ' + due + ' 碎片' : ' · 可兑换')
           : this.bonus
             ? '重复贴纸转为 3 球'
-            : selected
+            : this.stickerTip || (selected
               ? '点击新装备查看套装搭配'
               : shards
-                ? chestStickers.every((id) => s?.islands.m1.stickers.includes(id))
-                  ? '去「球场」兑换极光或庆典'
-                  : '去「球场」兑换贴纸或庆典'
-                : '已存入背包';
+                ? '换人 → 装备 → 碎片工坊'
+                : '已存入背包');
     p.ink(this.perk ? this.perk + ' · ' + hint : hint, 450, 1312, ui.note, '#c8faff', 758);
     g.restore();
     if (!ready) return;
+    const y = ui.footerY + p.edge * .80;
+    const receive = (x: number, width: number) => {
+      this.reset();
+      this.receipt = { x, width };
+    };
     if (selected && s) {
-      p.button(ui.margin, ui.footerY + p.edge * .80, 364, ui.buttonH, '收下奖励', close, 'blue', ui.button);
+      p.button(ui.margin, y, 364, ui.buttonH, '收下奖励', () => receive(ui.margin, 364), 'blue', ui.button);
       const n = setLoadout(s, s.hero, gearSet(selected.id), selected.id).filter((i) => i >= 0).length;
       p.button(
         416,
@@ -399,7 +416,13 @@ export class ChestScreen {
         'gold',
         ui.button,
       );
-    } else p.button(111, ui.footerY + p.edge * .80, 678, ui.buttonH, '收下奖励', close, 'gold', ui.button);
+    } else {
+      // The wide receipt sits over both Back and the next chest. Guard only
+      // its tapped region so a deliberate tap on the opposite button works.
+      p.button(111, y, 678, ui.buttonH, '收下奖励', () => receive(240, 420), 'gold', ui.button);
+      p.hit(111, y, 225, ui.buttonH, () => receive(ui.margin, 396));
+      p.hit(564, y, 225, ui.buttonH, () => receive(468, 396));
+    }
   }
 
   private selected?: number;
@@ -410,11 +433,20 @@ export class ChestScreen {
   private tier = 0;
   private committing = false;
   private lockedUntil = -1;
+  get atTray() {
+    return this.started < 0 && !this.showcase.visible && !this.committing && !sponsor.busy && !this.receipt;
+  }
   blockBack(now: number) {
-    return sponsor.busy || this.committing || now < this.lockedUntil || this.showcase.dismiss();
+    if (sponsor.busy || this.committing || now < this.lockedUntil || this.showcase.dismiss()) return true;
+    if (this.started < 0) return false;
+    // Loot is a layer within the chest screen. Keep the original navigation stack.
+    this.reset();
+    return true;
   }
   reset() {
     this.showcase.clear();
+    this.receipt = undefined;
+    this.stickerTip = '';
     this.wish = this.selectedReward = -1;
     this.balls = this.sticker = this.bonus = 0;
     this.perk = '';
@@ -444,7 +476,8 @@ export class ChestScreen {
     const opening = this.started >= 0;
     const overflow = page.slot < 0 && page.tier > 0;
     const index = overflow ? -1 : (this.selected ?? Math.max(0, page.slot));
-    const slots = page.state?.islands.boxes.map((b) => b.items.length) ?? page.slots;
+    if (!opening && !overflow) this.selected = index;
+    const slots = page.slots;
     const tier = opening ? this.tier : overflow ? page.tier : slots[index] || 0;
     const t = p.motion ? p.now : 0;
     const reveal = opening ? (p.motion ? p.now - this.started : 3000) : -1;
@@ -453,7 +486,6 @@ export class ChestScreen {
     if (!opening) p.shiftY(-p.edge, () => header(p, tier, false, p.now - this.entry));
     const close = () => {
       if (sponsor.busy) return;
-      this.reset();
       page.close();
     };
     const choose = (i: number) => {
@@ -476,15 +508,30 @@ export class ChestScreen {
         p.ink(j + ' 件装备', x, 899, ui.note, '#fff', 194);
         p.g.restore();
       }
-      p.ink('暂无宝箱', 450, 1030, ui.section, '#fff', 742);
+      const label = s?.mode === 'home' && !s.islands.boxes.length && !s.islands.pending && offerLabel(s, 'supply');
+      p.ink(sponsor.message || (label ? '每日补给 · 木箱即领即开' : '暂无宝箱'), 450, 1030, ui.section, '#fff', 742);
       p.shiftY(p.edge * 0.46, () => tray(p, [], -1));
-      p.button(125, ui.footerY + p.edge * .80, 650, ui.buttonH, '返回', close, 'blue', ui.button);
+      const y = ui.footerY + p.edge * .80;
+      if (label) {
+        const day = localDate(), save = s.islands;
+        p.button(ui.margin, y, 300, ui.buttonH, '返回', close, 'blue', ui.button);
+        p.button(358, y, 506, ui.buttonH, label, () => {
+          if (sponsor.busy || p.now - this.entry < 300) return;
+          void sponsor.run('supply', () => {
+            if (save !== s.islands || !supplyChest(s, day)) return false;
+            this.reset();
+            this.receipt = { x: 358, width: 506 };
+            return true;
+          });
+        }, 'gold', 44);
+      } else p.button(125, y, 650, ui.buttonH, '返回', close, 'blue', ui.button);
+      this.guardReceipt(p);
       return;
     }
     preview(p, tier, t, p.motion ? p.now - this.entry : 1000, reveal);
     if (opening) {
       p.shiftY(-p.edge, () => header(p, tier, true, reveal));
-      this.showLoot(p, page, reveal, close);
+      this.showLoot(p, page, reveal);
       return;
     }
     const benefit = [
@@ -509,6 +556,11 @@ export class ChestScreen {
           this.balls = s.islands.m1.balls - before;
           this.sticker = (!duplicate && box?.sticker) || 0;
           this.bonus = duplicate ? 3 : 0;
+          const after = s.islands.m1;
+          if (this.sticker) this.stickerTip = '新贴纸 · 到大厅「贴纸」设置';
+          else if (after.tickets && remaining(s).length) this.stickerTip = '有抽取券 · 到大厅「贴纸」用券抽取';
+          else if (!after.stickers.length && after.claimed.some((_, gym) => unlockedPrize(after, gym).includes(5)))
+            this.stickerTip = '大厅星级奖励可领贴纸抽取券';
           this.wish = wish >= 0 && s.islands.m1.wish < 0 ? wish : -1;
           let score = -1;
           result.forEach(({ id, shards }, i) => {
@@ -528,11 +580,19 @@ export class ChestScreen {
         this.committing = false;
       }
     };
-    p.hit(156, 356, 588, 438, take);
+    const left = chestSeconds(box);
+    if (!left) p.hit(156, 356, 588, 438, take);
+    else {
+      p.veil(165, 735, 570, 70);
+      p.ink('剩余 ' + chestClock(left), 450, 769, 40, '#fff39a', 455);
+    }
     const hasCoins = !!box?.seq;
+    const sticker = hasCoins && box.sticker && s
+      ? s.islands.m1.stickers.includes(box.sticker) ? '重复贴纸将转为 3 球' : '本箱已预留收藏贴纸'
+      : '';
     const label =
       s?.mode === 'home' && hasCoins && !overflow && tier === 1 && silverRemaining(s.islands) > 0
-        ? sponsor.label('silver')
+        ? offerLabel(s, 'silver')
         : '';
     const f = p.motion ? soft((p.now - this.entry) / 245) : 1;
     p.g.save();
@@ -544,9 +604,10 @@ export class ChestScreen {
     p.rect(449,921,3,61,'#89daff9e');
     icon(p, 'sys', hasCoins ? 0 : 9, 532, 951, 85);
     p.ink(hasCoins ? '×' + chestPayout(box) : '旧版宝箱', 686, 953, ui.body, '#fff', 185);
-    if (benefit) {
+    const perks = [benefit, label && sticker].filter(Boolean).join(' · ');
+    if (perks) {
       p.veil(62,808,776,69);
-      p.ink(benefit, 450, 842, 32, '#ffef74', 487);
+      p.ink(perks, 450, 842, 32, '#ffef74', 742);
     }
     if (label) {
       const plus = chestPayout(box, 2) - chestPayout(box);
@@ -557,7 +618,7 @@ export class ChestScreen {
       const kind = wish ? '稀有心愿' : complete ? '凑齐套装' : '稀有';
       const piece = duplicate ? '重复稀有转 3 碎片' : kind + ' · ' + gearName(id).replace(' · ', '');
       p.ink(piece, 285, 1045, 29, '#ffef74', 302);
-      p.ink('球 +' + plus + ' · 贴纸 5% → 15%', 285, 1081, 27, '#dffaff', 305);
+      p.ink(left ? '升级后等待增加 25 分钟' : '球 +' + plus + (sticker ? ' · 保留贴纸奖励' : ' · 贴纸 5% → 15%'), 285, 1081, 27, '#dffaff', 305);
       const seq = box.seq;
       p.button(
         451,
@@ -580,13 +641,13 @@ export class ChestScreen {
       p.ink(
         s?.islandDirty
           ? '存档失败 · 请重试'
-          : overflow
+          : sticker || (overflow
             ? '额外宝箱 · 直接开启本次奖励'
             : !hasCoins
               ? '旧版奖励已保留'
               : tier === 3
                 ? '至少一件稀有或以上 · 50% 额外贴纸'
-                : (tier === 2 ? '15%' : '5%') + ' 概率额外获得收藏贴纸',
+                : (tier === 2 ? '15%' : '5%') + ' 概率额外获得收藏贴纸'),
         450,
         1064,
         ui.note,
@@ -594,7 +655,7 @@ export class ChestScreen {
         795,
       );
     p.g.restore();
-    p.shiftY(p.edge * 0.46, () => tray(p, slots, index, overflow ? undefined : choose));
+    p.shiftY(p.edge * 0.46, () => tray(p, slots, index, overflow ? undefined : choose, s?.islands.boxes));
     if (sponsor.message || (label && s?.islandDirty)) {
       p.panel(118, 348, 664, 88, 42, '#071b3af0', '#ffdc68', 3);
       p.ink(sponsor.message || '存档失败 · 请重试', 450, 392, 34, '#ffec8c', 617);
@@ -603,7 +664,17 @@ export class ChestScreen {
       p.button(100, ui.footerY + p.edge * .80, 700, ui.buttonH, '立即开启', take, 'gold', ui.button);
     } else {
       p.button(ui.margin, ui.footerY + p.edge * .80, 356, ui.buttonH, '返回', close, 'blue', ui.button);
-      p.button(408, ui.footerY + p.edge * .80, 456, ui.buttonH, '立即开启', take, 'gold', ui.button);
+      const y = ui.footerY + p.edge * .80;
+      if (!left) p.button(408, y, 456, ui.buttonH, '立即开启', take, 'gold', ui.button);
+      else {
+        const skip = offerLabel(s, 'skipChest');
+        if (!skip) p.ink('等待开启', 636, y + 55, 42, '#cee5ff');
+        else p.button(408, y, 456, ui.buttonH, skip, () => {
+          if (sponsor.busy || !chestSeconds(box) || s.islands.boxes[index] !== box) return;
+          void sponsor.run('skipChest', () => skipChestWait(s, index, box));
+        }, sponsor.busy ? 'dark' : 'gold', 44);
+      }
     }
+    this.guardReceipt(p);
   }
 }

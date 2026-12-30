@@ -1,21 +1,25 @@
 import { drawEventCue } from './eventCue';
-import { approach, contactWake, energyCue, longestWake, visibleLane } from './rallyFeedback';
+import { drawTreasure } from './treasure';
+import { cueRow, drawCourtCue, drawFootCue, drawCourtZone, phantomGlint, visibleZone } from './m2Court';
+import { approach, energyCue, visibleLane } from './rallyFeedback';
 import { iceFelt, shotTrail } from './m1Skins';
-import { actionPulse, showingUltimate, ultimateCard, pointCard } from './presentation';
+import { actionPulse, contactFlash, prepareCutIn, showingUltimate, stickBaseOpacity, ultimateCard, pointCard } from './presentation';
 import { tempo } from '../core/tempo';
 import { designFrame, type ScreenFrame } from '../ui/backdrop';
-import { frameImpact as impactTransform } from '../present/motion';
+import { frameImpact as impactTransform, impactAge } from '../present/motion';
 import { clamp, events, names, pairs, fxColors, awakenNames, palette, ult } from '../core/data';
 import { easeFlight } from '../core/flight';
 
 import type { Match } from '../core/match';
 export function createEffects(
-  game: Match,
+  authority: Match,
   g: CanvasRenderingContext2D,
   images: Record<string, CanvasImageSource>,
   proj: (x: number, z: number, h?: number) => number[],
 ) {
+  let game = authority;
   let view = designFrame;
+  let prepared = false;
   const drawEnergy = energyCue();
   const matchFace = '"PingFang SC","Microsoft YaHei UI",system-ui,sans-serif';
   function plaque(x, y, w, h, r, color) {
@@ -48,7 +52,7 @@ export function createEffects(
     g.textBaseline = 'middle';
     g.textAlign = 'center';
     const hint =
-      game.phase === 'ready' && game.round === 0 && game.delay <= tempo.countdown && game.delay > tempo.toss;
+      game.activity !== 'island' && game.phase === 'ready' && game.round === 0 && game.delay <= tempo.countdown && game.delay > tempo.toss;
     const label = game.ignition()
       ? ['', '决燃', '炽热', '极限'][game.ignition()] +
         ' · ' +
@@ -69,7 +73,13 @@ export function createEffects(
       g.font = '800 31px ' + matchFace;
       g.fillText(label, 450, 1340, 620);
     } else if (game.phase === 'live') {
-      drawEventCue(game, g, images.book, proj, matchFace);
+      // Both wind events and the island challenge refer to the same gust.
+      if (!([3, 6].includes(game.eventId) && visibleZone(game)?.kind === 'wind')) {
+        g.save();
+        if (game.court) g.translate(0, cueRow(game, view) - 203.5);
+        drawEventCue(game, g, images.book, proj, matchFace);
+        g.restore();
+      }
     } else if (game.phase === 'ready') {
       const w = game.ignition() ? 263 : game.turns >= 6 ? 229 : 195;
       plaque(20, 173, w, 51, 14, game.ignition() ? '#741f35ed' : '#0b2349e5');
@@ -86,7 +96,7 @@ export function createEffects(
       plaque(cx - 86, 238 - 2 * pulse, 172, 42 + 4 * pulse, 16, pulse > 0.15 ? '#923320ed' : '#301921e6');
       g.fillStyle = '#ffbc87';
       g.font = '700 24px ' + matchFace;
-      g.fillText('灼伤 −' + Number((penalty * 100).toFixed(2)) + '%', cx, 259, 151);
+      g.fillText('移速 −' + Number((penalty * 100).toFixed(2)) + '%', cx, 259, 151);
     }
     if (
       d.level &&
@@ -298,10 +308,13 @@ export function createEffects(
     g.save();
     g.translate(game.joy[0], game.joy[1]);
     const amount = Math.hypot(dx, dz);
+    const alpha = g.globalAlpha;
+    g.globalAlpha = alpha * stickBaseOpacity(game, game.joy[1]);
     oval(0, 0, 94, 94, '#091d386b');
     g.strokeStyle = '#d6f8ff99';
     g.lineWidth = 3;
     g.stroke();
+    g.globalAlpha = alpha;
     if (amount > 0.03) {
       const a = Math.atan2(dz, dx);
       g.beginPath();
@@ -312,6 +325,7 @@ export function createEffects(
       g.stroke();
     }
     g.translate(dx * game.stickRadius, dz * game.stickRadius);
+    g.globalAlpha = alpha * stickBaseOpacity(game, game.joy[1] + dz * game.stickRadius);
     oval(0, 4, 39, 39, '#05173888');
     oval(0, 0, 36, 36, '#ecffffcf');
     oval(0, 0, 26, 26, '#87eaf8bd');
@@ -507,11 +521,55 @@ export function createEffects(
     g.restore();
   }
   // Screen-space ball, lit from the upper left. All illusion lanes share this paint.
-  // Count down to contact during the existing wind-up, then decay with the outgoing shot.
-  function contactAge(p) {
-    return (p.age || 0) + Math.max(0, (p.stop || 0) - game.hitstop);
-  }
   // The shell closes during the actual pause. The break tracks simulation time.
+  // Draw at the contact point even after the ball has travelled towards the receiver.
+  function frostNet() {
+    const shot = game.ball;
+    if (!shot.clip || shot.clipAt == null || game.phase !== 'live') return;
+    const age = game.time - shot.clipAt;
+    if (age < 0 || age >= .52) return;
+    const [x, y] = proj(shot.clipX, 0, 1.08);
+    const u = game.motionOK ? age / .52 : .38;
+    const dip = 30 * Math.sin(u * 13) * Math.exp(-5 * u);
+    const reach = 48 + 100 * (1 - (1-u)**4);
+    g.save();
+    g.translate(x,y);
+    g.globalAlpha *= Math.min(1, (1-u)*3);
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(-reach,0);
+    g.bezierCurveTo(-reach*.42,0,-28,dip,0,dip);
+    g.bezierCurveTo(28,dip,reach*.42,0,reach,0);
+    g.strokeStyle = '#007ddc';
+    g.lineWidth = 15;
+    g.stroke();
+    g.strokeStyle = '#bcffff';
+    g.lineWidth = 9;
+    g.stroke();
+    for (const side of [-1,1]) {
+      for (let i=0;i<5;i++) {
+        const f = .22 + .17*i, cx = side*reach*f;
+        const cy = dip*(1-f) - (i%2 ? -7 : 4) * Math.sin(u*Math.PI);
+        const h = (i%2 ? 16 : -27) * (1-f*.5) * (1+Math.sin(Math.PI*u));
+        g.beginPath();
+        g.moveTo(cx-10,cy);
+        g.lineTo(cx+side*9,cy+h);
+        g.lineTo(cx+10,cy);
+        g.lineTo(cx,cy-h*.21);
+        g.closePath();
+        g.fillStyle='#6bebff';
+        g.fill();
+        g.lineWidth=3;
+        g.strokeStyle='#1466bc';
+        g.stroke();
+        line(cx,cy,cx+side*6,cy+h*.72,'#fff',4);
+      }
+    }
+    const margin = x < 450 ? 1 : -1;
+    stamp('擦网！', margin * 101, -65 - 19*u, 39, '#abfaff');
+    g.restore();
+  }
   function drawFusionCue(p, bx, by) {
     if (!game.motionOK || p.bounced || p.camping) return;
     const t = p.age / p.duration;
@@ -847,24 +905,19 @@ export function createEffects(
   function contactLight() {
     if (game.phase !== 'live') return;
     const p = game.ball,
-      t = contactAge(p),
+      t = impactAge(p, game.hitstop),
       power = p.force || 0;
-    const life = power >= 3 ? 0.215 : 0.155;
+    const life = power >= 3 ? 0.185 : 0.135;
     const flash = game.motionOK && t >= 0 && t < life;
-    if (!flash && !(p.force != null && p.age < longestWake)) return;
+    if (!flash) return;
     if (p.sx == null || p.sz == null) return;
-    const [x, y, scale] = proj(p.sx, p.sz, p.sh);
+    const [x, y] = proj(p.sx, p.sz, p.sh);
     const [tx, ty] = proj(p.forecast ?? p.tx, p.tz);
     const heading = visibleLane(p) ? Math.atan2(ty - y, tx - x) : ((p.to ? -1 : 1) * Math.PI) / 2;
     g.save();
     g.translate(x, y);
-    contactWake(game, g, heading, scale);
-    if (!flash) {
-      g.restore();
-      return;
-    }
     const f = t / life;
-    const radius = [51, 67, 88, 128, 174][power] * (1 + f * 0.55);
+    const radius = [51, 67, 88, 128, 174][power] * (1 + (1 - (1 - f) ** 3) * 0.48);
     g.save();
     g.rotate(heading);
     g.lineCap = 'round';
@@ -917,17 +970,21 @@ export function createEffects(
     if (!game.motionOK || (!p.force && !p.bounced)) return;
     let stretch = 1,
       angle = 0;
-    if (p.bounced) {
+    if (p.clip && !p.bounced && game.time >= p.clipAt) {
+      const span = clamp((p.duration - p.age + game.time - p.clipAt) * 0.64, 0.055, 0.125);
+      const f = clamp((game.time - p.clipAt) / span, 0, 1);
+      stretch = 1 + 0.36 * (1 - f) ** 2 * Math.cos(f * 5.4);
+    } else if (p.bounced) {
       const f = clamp((p.age - p.touchAge) / 0.14, 0, 1);
       stretch = 1 + 0.66 * (1 - f) ** 1.6 * Math.cos(f * 6.9);
     } else {
-      const age = contactAge(p);
+      const age = impactAge(p, game.hitstop);
       if (age < 0 || age > 0.22 || !visibleLane(p)) return;
       const [ax, ay] = proj(p.sx, p.sz, p.sh),
         [bx, by] = proj(p.tx, p.tz);
       angle = Math.atan2(by - ay, bx - ax);
       const depth = [0, 0.33, 0.39, 0.46, 0.51][p.force];
-      const f = clamp(p.age / 0.17, 0, 1);
+      const f = clamp(age / 0.155, 0, 1);
       // Flatten on the strings, then stretch along the actual departure vector.
       stretch =
         1 -
@@ -992,7 +1049,7 @@ export function createEffects(
     }
     squashBall(p);
     const ballSkin = game.islands?.m1?.wear.ball;
-    if (ballSkin === 'ball-ice' || ballSkin === 'skin-7') {
+    if (ballSkin?.startsWith('ball-') || ballSkin === 'skin-7') {
       iceFelt(g, ballSkin, t, p.spin);
       g.restore();
       return;
@@ -1033,11 +1090,20 @@ export function createEffects(
     oval(-0.35, -0.53, 0.135, 0.088, '#ffffffeb');
     g.restore();
   }
-  function draw(dx: number, dz: number, screen: ScreenFrame = designFrame) {
+  function draw(dx: number, dz: number, screen: ScreenFrame = designFrame, displayed = authority) {
+    game = displayed;
     view = screen;
+    if (!prepared && game.motionOK && game.phase === 'ready' && game.delay > tempo.serve) {
+      prepared = true;
+      // A CPU-backed HUD never needs the GPU raster pipelines.
+      if (!g.getContextAttributes?.()?.willReadFrequently) prepareCutIn(images, view);
+    }
     heatSound();
     g.save();
     frameImpact();
+    if (game.court) drawCourtZone(game, g, images, proj);
+    if (game.treasure) drawTreasure(game, g, proj, matchFace);
+    frostNet();
     drawBlade();
     drawSlide();
     contactLight();
@@ -1180,8 +1246,8 @@ export function createEffects(
     ) {
       const locked = game.contactZone().ready;
       approach(game, g, l, m, targetScale, locked);
-      if (locked && !game.ball.arrived) {
-        game.ball.arrived = true;
+      if (locked && !authority.ball.arrived) {
+        authority.ball.arrived = true;
         game.playCue('ready');
       }
       for (let px of game.ball.split && game.ball.dest
@@ -1213,9 +1279,9 @@ export function createEffects(
           Math.max(0.18, game.ball.h),
         );
 
-        if (!fake && game.ball.split && game.ball.age > 0.16 && game.ball.age < 0.31) {
-          const pulse = Math.sin((Math.PI * (game.ball.age - 0.16)) / 0.15),
-            y = ballY - ballScale * 0.2 - 22;
+        const pulse = phantomGlint(game, fake);
+        if (pulse) {
+          const y = ballY - ballScale * 0.2 - 22;
           g.save();
           g.translate(center, y);
           g.scale(0.65 + 0.55 * pulse, 0.65 + 0.55 * pulse);
@@ -1235,6 +1301,12 @@ export function createEffects(
           ])
             g.lineTo(dx, dy);
           g.closePath();
+          if (pulse > 1) {
+            g.lineJoin = 'round';
+            g.lineWidth = 4;
+            g.strokeStyle = '#09539f';
+            g.stroke();
+          }
           g.fill();
           g.restore();
         }
@@ -1316,28 +1388,7 @@ export function createEffects(
         v = Math.sin(u * Math.PI);
       const [ox, oy] = proj(game.focus.sx, game.focus.sz, game.focus.sh),
         c = fxColors[game.focus.id];
-      g.save();
-      const shade = g.createRadialGradient(ox, oy, 125, ox, oy, 1230);
-      shade.addColorStop(0, '#060b2300');
-      shade.addColorStop(1, '#080d2ac9');
-      g.globalAlpha = v;
-      g.fillStyle = shade;
-      g.fillRect(view.left, view.top, view.width, view.height);
-      g.translate(ox, oy);
-      g.globalCompositeOperation = 'lighter';
-      // The contact flash peaks at racquet extension, then falls away before the bounce.
-      g.globalAlpha = 0.45 * Math.pow(v, 7);
-      const flare = g.createRadialGradient(0, 0, 0, 0, 0, 78);
-      flare.addColorStop(0, 'white');
-      flare.addColorStop(0.22, c + 'bd');
-      flare.addColorStop(1, c + '00');
-      g.fillStyle = flare;
-      g.fillRect(-114, -114, 228, 228);
-      g.rotate(-0.24);
-      g.scale(1, 0.058);
-      g.scale(2, 1);
-      g.fillRect(-114, -114, 228, 228);
-      g.restore();
+      contactFlash(g, view, ox, oy, c, v);
     }
 
     if (game.phase === 'live') {
@@ -1417,6 +1468,8 @@ export function createEffects(
       courtAnnouncement();
       ultimateCard(game, g, images, view);
     }
+    if (game.court && !showingUltimate(game)) drawCourtCue(game, g, images, proj, view, matchFace);
+    if (game.court || game.eventId === 5) drawFootCue(game, g, proj, matchFace);
     if (game.joy) drawStick(dx, dz);
   }
 

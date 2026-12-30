@@ -1,0 +1,45 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>热浪网球 · 球路对照</title>
+<style>
+*{box-sizing:border-box}body{max-width:1040px;margin:34px auto;padding:0 18px;color:#112751;background:#f1f5fb;font:16px/1.55 system-ui,sans-serif}h1{margin:0;letter-spacing:.03em}small,p{color:#47618a}section,header{background:white;padding:22px;border:1px solid #d6e3f2;border-radius:18px;margin:14px 0}header{border-left:6px solid #1473eb}nav{display:flex;gap:12px;flex-wrap:wrap}label{flex:1;font-size:14px;font-weight:bold}label:nth-child(2){flex:2.2}select{display:block;width:100%;min-width:126px;max-width:100%;appearance:auto;color:#102957;padding:11px 7px;margin-top:4px;border:1px solid #b3c6df;border-radius:9px;background:#f5faff;font:inherit}canvas{width:100%;height:226px;display:block}h3{margin:0 0 4px}strong{color:#0868d7}b{color:#bd651f}#legend{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:18px;font-variant-numeric:tabular-nums}small{display:block}footer{margin:18px 4px 42px;color:#486389;font-size:14px}
+</style>
+<h1>热浪网球 · 球路对照</h1>
+<p>任选球员、招式与场地，比较同一次出拍在调整前后的表现。</p>
+<header><nav><label>球员<select id="athlete"></select></label><label>球路<select id="move"></select></label><label>场地事件<select id="court"></select></label><label>出拍方<select id="seat"><option value="0">近端</option><option value="1">远端</option></select></label></nav><div id="legend"></div></header>
+<section><h3 id="metric">纵向速度</h3><canvas></canvas></section>
+<section><h3>球的高度 · 米</h3><canvas></canvas></section>
+<section><h3>横向位置 · 米</h3><canvas></canvas><small>横轴为出拍后的时间，终点为第一次落地。中线为横向零点。</small></section>
+<footer>固定随机种子，以 240 Hz 采样，图中每秒显示 60 个点。6 位球员各 15 种球路，覆盖标准球场与 13 种事件，双向共 2,520 组。触地后的速度取前 50 毫秒均值。落雷的升空和降落分属两个位置，隐匿时不计算纵向速度。场地事件仅在满足触发条件时影响球路。这里展示的是模拟数据。</footer>
+<script>
+const [names,events,rows]=/*DATA*/;
+const el=id=>document.getElementById(id);
+const player=el('athlete'),move=el('move'),court=el('court'),seat=el('seat');
+names.forEach((s,i)=>player.add(new Option(s,i)));
+events.forEach((s,i)=>court.add(new Option(s,i-1)));
+player.value='2';
+function menu(){move.replaceChildren();rows.filter(d=>d[0]===-1&&!d[1]&&d[2]===+player.value).forEach(d=>move.add(new Option(d[4],d[3])));move.value='-1';}
+function paint(){
+ const row=rows.find(d=>d[0]===+court.value&&d[1]===+seat.value&&d[2]===+player.value&&d[3]===+move.value);
+ const runs=row.slice(6),lightning=row[5];
+ el('metric').parentNode.hidden=lightning;
+ el('legend').innerHTML=runs.map(([ms,v],i)=>{const tag=i?'strong':'b';return '<'+tag+'>'+(i?'调整后':'调整前')+'　'+ms+' 毫秒落地　弹地后 '+v+' 米/秒</'+tag+'>'}).join('');
+ el('metric').textContent='纵向速度 · 米/秒';
+ document.querySelectorAll('canvas').forEach((c,k)=>{
+  const width=c.clientWidth;if(!width)return;
+  const g=c.getContext('2d'),height=226,ratio=devicePixelRatio||1;
+  c.width=width*ratio;c.height=height*ratio;g.scale(ratio,ratio);
+  const values=runs.flatMap(d=>d[2].map(p=>p[k]));
+  const hi=Math.max(1,Math.ceil(Math.max(...values)*1.08)),lo=Math.min(0,Math.floor(Math.min(...values)*1.08));
+  const span=Math.max(...runs.map(d=>d[0])),x=t=>43+(width-77)*t/span,y=v=>14+174*(hi-v)/(hi-lo);
+  g.font='12px system-ui';g.fillStyle='#516b8e';g.textAlign='right';
+  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;g.fillText((+v.toFixed(2)).toString(),37,y(v)+4);g.fillStyle='#e0e8f5';g.fillRect(43,y(v),width-77,1);g.fillStyle='#516b8e'}
+  g.textAlign='center';for(let i=0;i<=4;i++)g.fillText(Math.round(span*i/4)+' ms',x(span*i/4),213);
+  runs.forEach(([ms,v,curve],i)=>{
+    g.beginPath();g.strokeStyle=i?'#0868d7':'#d97721';g.lineWidth=i?2.6:3.6;g.setLineDash(i?[]:[6,5]);
+    curve.forEach((p,j)=>{const t=(4*j+1)/.24;if(!j||(lightning&&Math.abs(p[1]-curve[j-1][1])>2))g.moveTo(x(t),y(p[k]));else g.lineTo(x(t),y(p[k]))});
+    if(k===1)g.lineTo(x(ms),y(0));g.stroke()
+  });
+ });
+}
+player.onchange=()=>{menu();paint()};move.onchange=court.onchange=seat.onchange=window.onresize=paint;menu();paint();
+</script></html>

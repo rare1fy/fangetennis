@@ -72,6 +72,7 @@ it('keeps the first three draws on screen even when the next page stalls for 330
 it('starts each web transition once and uses the opposite direction on return', () => {
   const game = new Match();
   game.home();
+  game.islands.m1.introSeen = true;
   const calls: number[] = [];
   const ui = createUI({}, () => {}, undefined, undefined, (d, motion) => {
     if (motion && d) calls.push(d);
@@ -116,7 +117,7 @@ it('accepts a visible back button before the roster settles and ignores the depa
     ui.pointer('up', x, y, 1);
   }
   ui.draw(g, s, 500);
-  tap(285, 1054);
+  tap(285, 1190);
   ui.draw(g, s, 522);
   tap(87, 503);
   expect(ui.page).toBe('pick');

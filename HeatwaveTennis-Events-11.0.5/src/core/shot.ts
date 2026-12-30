@@ -1,6 +1,7 @@
 import type { Match } from './match';
 import { inWave, vortexWind } from './courtRules';
 import { tempo } from './tempo';
+import { baseFlight } from './flight';
 import { cpuLevel, resolveTactics } from './aim';
 import {
   sets,
@@ -135,7 +136,7 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
       d.push = push * resist * (guard ? 0.47 : [1.16, 1, 0.39][quality]) * (incoming.absorb || 1);
       d.slow = (heavy ? 0.23 : 0.17) * (guard ? 0.48 : quality === 2 ? 0.36 : 1) * resist;
       d.burn = game.time + (heavy ? 1.84 : 1.37) + lock;
-      game.callout(who, guard ? '格挡震退' : '灼热震退', '移速 −' + Math.round(d.slow * 100) + '%', 0);
+      game.callout(who, guard ? '格挡震退' : '震退减速', '移速 −' + Math.round(d.slow * 100) + '%', 0);
     }
     if (incoming.volleyId === 0 && quality !== 2 && !mirror && !charged) d.push += 0.32;
     if (incoming.strength && d.push > 0) d.push *= 1 + (incoming.strength - 78) * 0.006;
@@ -798,22 +799,12 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
         : combo || surgeShot || element === 0 || blade || incoming.finisher >= 0
           ? 2
           : 1;
-  // Classic impact timing. The V11 presentation still uses its own wall clock.
+  // Only hold the contact pose. No time dilation on the flight or the runner.
   game.hitstop =
-    force === 4 ? (counter ? 0.15 : debut ? 0.62 : united ? 0.32 : 0.38) : force === 3 ? 0.052 : 0;
+    force === 4 ? (counter ? 0.08 : debut ? 0.23 : united ? 0.14 : 0.16) : force === 3 ? 0.026 : 0;
   game.swings[who].hold = game.hitstop;
   const cutIn = force === 4;
   if (cutIn) game.lastCut = game.time;
-  const slowSpan =
-    force === 4
-      ? debut || mirror
-        ? 0.21
-        : 0.155
-      : force === 3
-        ? incoming.finisher >= 0 || game.ace
-          ? 0.125
-          : 0.078
-        : 0;
   // A confirmed read or a short-angle combination gives a brief recovery step.
   if (combo && !mirror && mix === 5) d.recoverUntil = game.time + 0.44;
   game.m1LastFused=!!(combo && me && united);
@@ -837,7 +828,6 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
     cutIn,
     realAge: 0,
     stop: game.hitstop,
-    slowSpan,
     absorb: combo === '50' ? clamp((incoming.speed || 14) / 17, 0.8, 1.45) : 1,
     debut,
     united,
@@ -1210,6 +1200,35 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
     if (finisher === 2 && !united) game.ball.duration = Math.max(0.52, game.ball.duration * 0.94);
   }
   if (me && !serve) game.islandGear?.strike(game, quality, incoming);
+  // Limit the *opening* stretch of a drive, not just its average speed.
+  // A high arc can otherwise launch slower than a rescue even on a perfect hit.
+  const drive = game.ball;
+  if (game.training < 0 && game.lesson < 0 && !game.drilling && !drive.lift &&
+      !drive.drop && !drive.camping && !drive.reflected && !drive.combo && drive.finisher !== 1) {
+    const distance = Math.hypot(drive.tx - drive.sx, drive.tz - drive.sz);
+    const cpu = !me && !game.versus;
+    const ultimate = drive.finisher >= 0;
+    if (!ultimate) {
+      const learning = !me && game.tourAI?.slot < 2;
+      const minPace = learning ? 12.5 : 14.4;
+      drive.duration = Math.min(drive.duration, Math.max(learning ? 1.02 : 0.81, distance / minPace));
+    } else if (game.tourAI && drive.finisher === 3) {
+      // A stretched wind ultimate used to hang for nearly two seconds.
+      // Keep the opening lessons and retry assistance more forgiving.
+      const grace = me ? 0 : game.tourAI.slot < 2 ? 0.12 : 0.08 * game.tourAI.extraTime;
+      drive.duration = Math.min(drive.duration, clamp(distance / 13.4, 1.08, 1.38) + grace);
+    }
+    if (!serve && !crushed && (game.versus || game.activity === 'solo') && !game.tourAI &&
+        !game.arena && game.demo10 < 0 && !(cpu && cpuLevel(game) === 0)) {
+      const net = Math.abs(drive.sz) / (Math.abs(drive.sz) + Math.abs(drive.tz));
+      const startRate = baseFlight(drive, 0.1, net) * 10;
+      const pace = (ultimate ? 15.8 : drive.skill >= 0 ? 14.8 : 14.4) + quality * 0.45;
+      // Preserve a short-court response window and a readable final decoy.
+      const budget = cpu ? Math.max(0.84, drive.duration * (ultimate ? 0.78 : 0.9)) : 0.81;
+      drive.duration = Math.min(drive.duration, Math.max(budget, (distance * startRate) / pace));
+      if (drive.finisher === 4) drive.reveal = Math.min(drive.reveal, 1 - 0.19 / drive.duration);
+    }
+  }
   // Extend open-court shots before either receiver sees the target. Preserve drop shots
   // and scripted skill targets, and allow time to move back under the higher arc.
   if (game.eventId === 12 && finisher < 0 && !combo && !game.ball.drop && !game.ball.fakeTarget && !blade) {
@@ -1222,8 +1241,10 @@ export function fire(game: Match, who: number, quality: number, offset: number, 
       const extra = cpu.gym === 0 ? 0 : cpu.gym < 6 ? 0.3 : 0.55;
       extension = 0.35 + extra * (1 - cpu.relief);
     }
-    p.tz += Math.sign(p.tz) * clamp(10.65 - Math.abs(p.tz), 0, extension);
-    p.duration += 0.1;
+    const added = clamp(10.65 - Math.abs(p.tz), 0, extension);
+    p.tz += Math.sign(p.tz) * added;
+    // Already-deep drives should not hang in the air for unused extension.
+    p.duration += 0.1 * added / extension;
   }
   if (!serve) {
     let word = crushed

@@ -134,3 +134,43 @@ it('allows only the room engine to change the score and return a shot', () => {
   expect(client.score).toEqual(host.score);
   expect(client.phase).toBe('point');
 });
+
+it.each(['ready','point','live'] as const)('smooths 30 Hz %s snapshots without mutating the match', phase => {
+  const g = setup(), render = createPrediction();
+  g.phase = phase;
+  let prior = 0;
+  for (let i = 0; i < 60; i++) {
+    const now = i * 1000 / 60;
+    if (!(i % 2)) {
+      g.time = 3 + i / 60;
+      g.delay = 5 - g.time;
+      g.ball = { ...g.ball, x: g.time - 3 };
+      render.receive(g, i, now);
+    }
+    const before = g.time, delay = g.delay;
+    const view = render.sample(g, 0, 0, now);
+    if (i > 6) {
+      expect(view.time - prior).toBeGreaterThan(0.01);
+      expect(view.time - prior).toBeLessThan(0.022);
+      expect(view.delay).toBeCloseTo(5 - view.time);
+      expect(view.ball.x).toBeCloseTo(view.time - 3);
+    }
+    expect(g.time).toBe(before);
+    expect(g.delay).toBe(delay);
+    prior = view.time;
+  }
+});
+
+it('tracks the displayed runner immediately without changing authoritative tracking or the shot', () => {
+  const g = setup(), render = createPrediction();
+  g.follow = true;
+  g.ball.x = g.x = g.cx = 0;
+  const z = g.z, ball = g.ball;
+  render.receive(g, 2, 0);
+  render.sample(g, 0, 0, 0);
+  const displayed = render.sample(g, 1, 0, 16);
+  g.frame(.016, 1, 0, displayed);
+  expect(g.cx).toBeCloseTo(displayed.x * .56 * (1 - Math.exp(-.016 * 11)), 6);
+  expect(g.cx).toBeGreaterThan(0);
+  expect([g.x, g.z, g.ball]).toEqual([0, z, ball]);
+});

@@ -57,23 +57,22 @@ it('does not sell locked, insufficient, nonexistent or honor-only goods and roll
   expect(g.islands.m1.balls).toBe(192);
   expect(g.islands.m1.owned).toEqual([]);
 });
-it('collects exactly six ordinary random stickers then disables the pool, leaving premium and island rewards intact', () => {
+it('draws all 81 stickers exactly once without direct purchase or spending on a full album', () => {
   const { g, store } = fixture();
-  for (let i = 0; i < 6; i++) expect(buyLook(g, drawStickerPack.id, () => 0)?.sticker).toBe(48 + 2 * i);
+  g.islands.m1.balls = 81 * drawStickerPack.price;
+  for (const item of shopStickers) expect(buyLook(g, item.id)).toBeUndefined();
+  for (let i = 0; i < 81; ++i) expect(buyLook(g, drawStickerPack.id, () => 0)?.sticker).toBe(i);
   const next = new Match(store);
+  expect(next.islands.m1.balls).toBe(0);
   expect(remaining(next)).toHaveLength(0);
   expect(usable(next, drawStickerPack)).toBe('sold');
   next.islands.m1.balls = 1000;
   expect(buyLook(next, drawStickerPack.id)).toBeUndefined();
-  expect(buyLook(next, 'sticker-0')).toBeUndefined();
-  for (const item of shopStickers.filter((q) => q.price === 100))
-    expect(buyLook(next, item.id)?.sticker).toBe(item.sticker);
-  expect(next.islands.m1.balls).toBe(400);
-  expect(new Match(store).islands.m1.stickers.filter((n) => n < 60)).toHaveLength(12);
+  expect(next.islands.m1.balls).toBe(1000);
 });
 it('all cosmetic reward slots survive reloading including the ten 25-star trails', () => {
   const { g, store } = fixture();
-  g.islands.m1.balls = 1000;
+  g.islands.m1.balls = shopGoods.reduce((sum, item) => sum + item.price, 0);
   g.islands.m1.owned = exclusiveGoods.map((q) => q.id);
   for (const item of [...shopGoods, ...exclusiveGoods]) {
     if (item.sticker !== undefined) continue;

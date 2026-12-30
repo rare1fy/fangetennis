@@ -1,4 +1,5 @@
 import { parseRoom } from './roomCode';
+import { unpackGrowth } from './roomGrowth';
 import { roomURL, copyURL, invitation, openSocket } from '../platform/socket';
 import type { Match } from '../core/match';
 import { baseSticker, validSlots } from '../core/stickers';
@@ -22,15 +23,35 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
   }
   let seen = 0,
     last = 0,
-    lastEdge = 0,
+    nextEdge = 0,
     previous: number[] | undefined,
     current = [0, 0],
     sequence = 0;
   let online = false,
     visible = true,
     waitingAgain = false;
+  // Leave room for 30 aims/s, heartbeats and room controls under the
+  // 100-message server limit, even during continuous stick reversals.
+  const sampleMs = 22, edgeMs = 60;
+  let pendingMove: ReturnType<typeof setTimeout> | undefined;
+  function cancelMove() {
+    if (pendingMove === undefined) return;
+    clearTimeout(pendingMove);
+    pendingMove = undefined;
+  }
+  function resetMove() {
+    cancelMove();
+    previous = undefined;
+    current = [0, 0];
+    last = nextEdge = 0;
+  }
+  function flushMove() {
+    pendingMove = undefined;
+    if (online && visible && game.mode === 'play') move(current[0], current[1]);
+  }
   function leave() {
     generation++;
+    resetMove();
     clearAim();
     send({ op: 'leave' });
     clearInterval(heartbeat);
@@ -71,17 +92,26 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
     if (!online) return;
     const now = Date.now();
     current = visible && game.mode === 'play' ? [+x.toFixed(2), +z.toFixed(2)] : [0, 0];
+    if (now < last) last = nextEdge = 0;
     if (!force && previous) {
       const [px, pz] = previous;
       const [nx, nz] = current;
-      if (px === nx && pz === nz) return;
-      if (now - last < 22) {
-        // Starts, brakes and turns should not wait for the analogue sample
-        // interval. Limit extra packets so a noisy stick can't flood a room.
-        if (px * nx + pz * nz > 0 || now - lastEdge < 32) return;
-        lastEdge = now;
+      if (px === nx && pz === nz) return cancelMove();
+      const wait = last + sampleMs - now;
+      if (wait > 0) {
+        // Allow one immediate brake after a sharp turn, charging the next
+        // early packet against the same burst budget. Finger-up always forces zero.
+        const brake = nx === 0 && nz === 0;
+        if (px * nx + pz * nz > 0 || now < nextEdge - (brake ? edgeMs : 0)) {
+          // Send the latest thumb position even if there is no next draw.
+          // Further samples replace current without postponing this deadline.
+          if (pendingMove === undefined) pendingMove = setTimeout(flushMove, wait);
+          return;
+        }
+        nextEdge = Math.max(now, nextEdge) + edgeMs;
       }
     }
+    cancelMove();
     previous = current;
     last = now;
     // Piggyback a round trip on an existing input. Older room servers simply ignore the flag.
@@ -111,19 +141,16 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
     game.lan = { status: 'connecting', ranked: !!secret };
     seen = Date.now();
     sequence = 0;
-    last = lastEdge = 0;
-    previous = undefined;
-    current = [0, 0];
     let credentials: { code: string; token: string } | undefined,
       tries = 0;
     let expired = () => {};
     const connect = () => {
       seen = Date.now();
       const nonce = ++generation;
-      previous = undefined;
       const close = () => {
         if (nonce !== generation) return;
         online = false;
+        resetMove();
         clearAim();
         resetPing();
         generation++;
@@ -151,11 +178,12 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
             online = true;
             send(
               credentials
-                ? { op: 'resume', ...credentials }
+                ? { op: 'resume', ...credentials, compact: 1 }
                 : secret
-                  ? { op: 'match', id: game.hero, secret, ...reactions() }
+                  ? { op: 'match', id: game.hero, secret, compact: 1, ...reactions() }
                   : {
                       op: code ? 'join' : 'create',
+                      compact: 1,
                       id: game.hero,
                       code,
                       ...reactions(),
@@ -190,11 +218,13 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
               return;
             }
             if (q.hold) {
+              resetMove();
               game.reset('lan', session.started && !session.done);
               game.lan.status = 'hold';
               return;
             }
             if (q.frame !== undefined) {
+              if (q.g1) q.growth = unpackGrowth(q.g1);
               if (waitingAgain && q.done) {
                 send({ op: 'again', ...reactions() });
                 return;
@@ -206,6 +236,7 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
                 game.rivalStickers = validSlots(q.rivalStickers) ? q.rivalStickers : null;
                 game.rivalWins = Number.isSafeInteger(q.rivalWins) && q.rivalWins >= 0 ? q.rivalWins : 0;
               }
+              if (q.done) resetMove();
               game.receiveLan(q, session);
               if (q.ladder) {
                 game.lan.ladder = q.ladder;
@@ -254,11 +285,11 @@ export function createRooms(game: Match, onFrame?: (game: Match, frame: number) 
       resetPing();
       clearAim();
     }
-    current = [0, 0];
-    previous = undefined;
+    resetMove();
     send({ op: 'active', visible: on });
   }
   function again() {
+    resetMove();
     waitingAgain = true;
     game.reset('lan');
     game.lan = { status: 'again' };

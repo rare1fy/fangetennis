@@ -1,4 +1,4 @@
-import { clamp, fxColors } from '../core/data';
+import { clamp } from '../core/data';
 import type { Match } from '../core/match';
 import type { Ball } from '../core/types';
 import type { ScreenFrame } from '../ui/backdrop';
@@ -30,80 +30,18 @@ export function visibleLane(p: Ball) {
   );
 }
 
-// A small cyan arc accompanies ordinary returns. The broader gold foils
-// belong to perfect hits, and only the reaching side opens up during a dive.
-export const longestWake = 0.5;
-export function contactWake(s: Match, g: Brush, heading: number, scale: number) {
-  const p = s.ball;
-  if (p.force == null || (p.blade && s.motionOK) || p.bounced || !visibleLane(p)) return;
-  const side = 1 - p.to;
-  const swing = s.swings[side];
-  if (p.force === 0 && !swing?.serve) return;
-  const save = swing && swing.t === s.dive[side];
-  const power = p.force === 4;
-  const perfect = p.force === 3;
-  const ordinary = !power && !perfect && !save;
-  // The first flash occurs when the strings stop the ball. The wake starts
-  // only on release, even when a finisher holds it for over half a second.
-  const age = p.realAge == null ? p.age : p.realAge - (p.stop || 0);
-  const t = age / (power ? longestWake : ordinary ? 0.38 : 0.45);
-  if (!(t >= 0 && t < 1)) return;
-  const spread = s.motionOK ? easeOut(t) : 0.53;
-  const fade = s.motionOK ? 1 - t ** 4 : 1;
-  const color = power
-    ? fxColors[s.focus?.id ?? p.finisher] || '#ffc933'
-    : save
-      ? '#28eaff'
-      : perfect
-        ? '#ffca18'
-        : '#58edff';
-  const radius = clamp(scale / 57, 0.68, 1.15) * (power ? 1.25 : save ? 1.08 : ordinary ? 0.76 : 1);
-  g.save();
-  g.rotate(heading);
-  g.scale(radius, radius);
-  g.globalAlpha = 0.96 * fade;
-  const lean = save ? Math.sign(swing.localGap || 1) : 1;
-  for (let sign = -1; sign <= 1; sign += 2) {
-    if (save && !power && sign !== lean) continue;
-    g.save();
-    g.scale(1, sign);
-    const x = 18 + 74 * spread;
-    const y = 28 + (save ? 74 : 54) * spread;
-    const tail = -32 - 68 * spread;
-    for (let layer = 0; layer < 3; layer++) {
-      const width = (layer === 0 ? 32 : layer === 1 ? 24 : 10) * (0.38 + fade * 0.48);
-      g.fillStyle = layer === 0 ? '#0c244ba8' : layer === 1 ? color : '#ffffec';
-      g.beginPath();
-      g.moveTo(x + 12, 24);
-      g.quadraticCurveTo(x + 7, y + width, tail, y + 33);
-      g.quadraticCurveTo(x - width, y - width, x + 12, 24);
-      g.fill();
-    }
-    if (s.motionOK && !ordinary && s.qualityMode !== '流畅') {
-      for (let i = 0; i < 3; i++) {
-        const u = clamp((t - i * 0.075) / 0.82, 0, 1);
-        g.fillStyle = i === 1 ? color : '#fffde7';
-        glint(g, x - 28 - 54 * i, y + 4 + easeOut(u) * (31 + 17 * i), (17 - i * 3) * Math.sin(u * Math.PI));
-      }
-    }
-    g.restore();
-  }
-  g.restore();
-}
-
 // Stay outside the existing 3D ring. Never hint which split lane is real,
 // or identify a false landing spot before the simulation locks it.
 export function approach(s: Match, g: Brush, x: number, y: number, scale: number, ready: boolean) {
   const p = s.ball;
-  if (p.bounced || p.to || !visibleLane(p)) return;
+  if (ready || p.bounced || p.to || !visibleLane(p)) return;
   const remaining = p.duration - p.age;
-  if (!(remaining > 0 && (ready || remaining < 0.6))) return;
-  const close = s.motionOK && !ready ? easeOut(1 - remaining / 0.6) : 1;
+  if (!(remaining > 0 && remaining < 0.6)) return;
+  const close = s.motionOK ? easeOut(1 - remaining / 0.6) : 1;
   const width = scale * 2.29 + 6 + (1 - close) * 49;
-  const charged = ready && p.plant >= 0.19;
   g.save();
   g.translate(x, y);
-  g.globalAlpha = ready ? 1 : 0.68 + 0.2 * close;
+  g.globalAlpha = 0.68 + 0.2 * close;
   g.lineJoin = 'round';
   g.lineCap = 'round';
   for (let sign = -1; sign <= 1; sign += 2) {
@@ -111,26 +49,15 @@ export function approach(s: Match, g: Brush, x: number, y: number, scale: number
     if ((s.x - p.tx) * sign > 1 && Math.abs(s.z - p.tz) < 1.5) continue;
     const a = width * sign;
     g.beginPath();
-    if (ready) {
-      const mid = a + sign * 12;
-      g.moveTo(mid - 17, 0);
-      g.lineTo(mid - 4, 13);
-      g.lineTo(mid + 18, -15);
-    } else {
-      g.moveTo(a + sign * 18, -19);
-      g.lineTo(a, 0);
-      g.lineTo(a + sign * 18, 19);
-    }
+    g.moveTo(a + sign * 18, -19);
+    g.lineTo(a, 0);
+    g.lineTo(a + sign * 18, 19);
     g.strokeStyle = '#102d54';
     g.lineWidth = 15;
     g.stroke();
-    g.strokeStyle = ready ? '#c1ff49' : '#ffdc3d';
+    g.strokeStyle = '#ffdc3d';
     g.lineWidth = 8;
     g.stroke();
-    if (charged) {
-      g.fillStyle = '#fbffbc';
-      glint(g, a + sign * 45, 0, 14);
-    }
   }
   g.restore();
 }

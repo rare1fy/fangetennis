@@ -119,8 +119,15 @@ export function createPlatform() {
   let pending = 0;
   // Keep shader animation time small enough for single-precision uniforms.
   // The native frame callback on some hosts does not use millisecond units.
-  const epoch = Date.now();
-  const now = mini ? () => Date.now() - epoch : () => performance.now();
+  // A phone clock correction must not leave the renderer and tap guards
+  // waiting for the previous time of day. Calendar rewards still use Date.now.
+  let previous = Date.now(), elapsed = 0;
+  const now = mini ? () => {
+    const wall = Date.now();
+    elapsed += Math.max(0, wall - previous);
+    previous = wall;
+    return elapsed;
+  } : () => performance.now();
 
   let left = 0,
     top = 0,

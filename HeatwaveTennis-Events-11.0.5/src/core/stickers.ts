@@ -7,12 +7,12 @@ export function baseSticker(id: number) {
   if (id < 60) return (id % 2 ? 36 : 0) + Math.floor((id - 48) / 2);
   return 42 + ((id - 60) % 6);
 }
-export function validSlots(v: unknown, owned: readonly number[] = []): v is number[] {
+export function validSlots(v: unknown, owned?: readonly number[]): v is number[] {
   return (
     Array.isArray(v) &&
     v.length === 5 &&
     Array.from(v).every(
-      (x) => Number.isInteger(x) && x >= 0 && (x < 48 || (x < collectionEnd && owned.includes(x))),
+      (x) => Number.isInteger(x) && (x === -1 || (x >= 0 && (owned ? x < collectionEnd && owned.includes(x) : x < 48))),
     )
   );
 }
@@ -26,7 +26,11 @@ export type StickerBubble = {
 export function restoreStickers(g: Match) {
   try {
     const data = JSON.parse(g.store?.readStore(stickerKey) || '{}');
-    if (validSlots(data?.slots, g.islands.m1.stickers)) g.stickerSlots = data.slots;
+    if (Array.isArray(data?.slots) && data.slots.length === 5 &&
+        data.slots.every((id: number) => Number.isInteger(id) && id >= -1 && id < collectionEnd)) {
+      g.stickerSlots = data.slots.map((id: number) =>
+        Number.isInteger(id) && g.islands.m1.stickers.includes(id) ? id : -1);
+    }
     if (Number.isSafeInteger(data?.wins) && data.wins >= 0) g.stickerWins = data.wins;
     if (typeof data?.hide === 'boolean') g.hideRivalStickers = data.hide;
   } catch {}
@@ -73,7 +77,7 @@ export class StickerSequence {
       id = [7, 0, 1, 0, 7][slot] * 6 + rival;
       if (id === g.stickerSlots[slot]) id = 6 * 6 + rival;
     }
-    if (!(id >= 0 && (id < 48 || (!side && id < collectionEnd && g.islands.m1.stickers.includes(id)))))
+    if (!(id >= 0 && (side ? id < 48 : id < collectionEnd && g.islands.m1.stickers.includes(id))))
       return;
     g.stickerBubbles.push({ id, side, slot, age: -delay, duration });
   }

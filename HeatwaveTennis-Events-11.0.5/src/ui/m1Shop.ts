@@ -1,8 +1,11 @@
-import { playerFace } from './profileArt';
+import { drawScenery } from './scenery';
+import { giftBalls, localDate, offersLeft, perfectRadius, scoreServe, serveRound, shopOffer } from '../core/m4Offers';
+import { offerLabel, sponsor } from '../platform/rewarded';
+import { collectionEnd } from '../core/stickers';
 import { drawRibbon } from '../chests/ribbon';
 import {
   buyLook,
-  drawStickerPack,
+  drawStickerPack, drawPrice,
   exclusiveGoods,
   hasLook,
   remaining,
@@ -15,7 +18,7 @@ import {
 import { iceFelt, paintContrail, trailChip } from '../effects/m1Skins';
 import { Paint, white, yellow } from './paint';
 import { drawSticker } from './stickerArt';
-import { icon, frameArt, itemBox, ui } from './m1Style';
+import { tideIcon, icon, accountPortrait, stickerCase, itemBox, ui } from './m1Style';
 import type { ScreenState } from './types';
 
 const navy = '#071937',
@@ -98,9 +101,7 @@ function burst(p: Paint, age: number) {
 function shopScene(p: Paint, catalogue: boolean) {
   const src = p.art.shopStand as HTMLImageElement;
   if (!src) return;
-  const g = p.g,
-    { left, top, width, height } = p.view;
-  // Extend the sky and wood past the safe area without duplicating the stall.
+  const { top, height } = p.view;
   const bands = catalogue
     ? [
         [0, top],
@@ -120,27 +121,7 @@ function shopScene(p: Paint, catalogue: boolean) {
         [1450, 1450 + p.edge * 0.62],
         [1600, top + height],
       ];
-  const w = src.width,
-    h = src.height;
-  for (let i = 1; i < bands.length; i++) {
-    const [a, y] = bands[i - 1],
-      [b, z] = bands[i];
-    if (left < 0) {
-      g.drawImage(src, 0, (a * h) / 1600, w * 0.01, ((b - a) * h) / 1600, left, y, -left, z - y + 0.4);
-      g.drawImage(
-        src,
-        w * 0.99,
-        (a * h) / 1600,
-        w * 0.01,
-        ((b - a) * h) / 1600,
-        900,
-        y,
-        left + width - 900,
-        z - y + 0.4,
-      );
-    }
-    g.drawImage(src, 0, (a * h) / 1600, w, ((b - a) * h) / 1600, 0, y, 900, z - y + 0.4);
-  }
+  drawScenery(p, src, bands, 247, 0.4);
 }
 function shine(p: Paint, x: number, y: number, r: number, phase = 0) {
   const g = p.g;
@@ -217,16 +198,17 @@ export function meteor(p: Paint, id: string, x: number, y: number, w: number, fl
   g.restore();
 }
 export function art(p: Paint, s: ScreenState, item: Cosmetic, x: number, y: number, size: number) {
-  if (item.skin !== undefined) icon(p, 'skin', item.skin, x, y, size);
-  else if (item.sticker !== undefined) icon(p, 'sticker', item.sticker - 48, x, y, size);
-  else if (item === drawStickerPack) icon(p, 'sys', 6, x, y, size);
+  const tide = ['racket-tide','boat-tide','trail-tide'].indexOf(item.id);
+  if (tide >= 0) tideIcon(p,tide,x,y,size*1.08);
+  else if (item.slot === 'ball') displayBall(p, item.id, x, y, size * 0.43, 0);
+  else if (item.skin !== undefined) icon(p, 'skin', item.skin, x, y, size);
+  else if (item.sticker !== undefined) drawSticker(p, item.sticker, x, y, size);
+  else if (item === drawStickerPack) stickerCase(p, x, y, size);
   else if (item.slot === 'boat') icon(p, 'goods', 1, x, y, size);
-  else if (item.slot === 'ball') icon(p, 'goods', 3, x, y, size);
   else if (item.id === 'trail-star') icon(p, 'goods', 2, x, y, size);
   else if (item.slot === 'trail') meteor(p, item.id, x, y, size);
   else if (item.slot === 'frame') {
-    playerFace(p, s.identity.avatar, x - size * 0.345, y - size * 0.379, size * 0.69, true);
-    frameArt(p, item.id, x, y, size * 0.81);
+    accountPortrait(p, s.identity.avatar, item.id, x, y, size);
   }
 }
 
@@ -238,7 +220,6 @@ function wallet(p: Paint, s: ScreenState) {
 function shopTitle(p: Paint, s: ScreenState, title: string, back: () => void, home = false) {
   p.shiftY(-p.edge - 32 * p.entry(), () => {
     p.backButton(back);
-    if (home) icon(p, 'sys', 0, 213, 76, 96);
     p.ink(
       title,
       home ? 450 : 402,
@@ -255,9 +236,12 @@ function badge(p: Paint, s: ScreenState, item: Cosmetic, x: number, y: number, w
       item.sticker !== undefined && s.stickerSlots.includes(item.sticker) ? 'using' : usable(s, item),
     owned = state === 'owned' || state === 'using';
   const buy = state === 'buy' || state === 'short' || state === 'locked';
+  const status = state === 'using' ? '使用中' : owned ? '已拥有' : state === 'sold'
+    ? s.islands.m1.stickers.length < collectionEnd ? '宝箱待领' : '已集齐'
+    : item.source;
   if (!buy && h < 80) {
     p.ink(
-      state === 'using' ? '使用中' : owned ? '已拥有' : state === 'sold' ? '已售罄' : item.source,
+      status,
       x,
       y + h * 0.48,
       30,
@@ -273,12 +257,13 @@ function badge(p: Paint, s: ScreenState, item: Cosmetic, x: number, y: number, w
       : ['#4481c1', '#285284', '#193a68'];
   p.keyFace(x - w / 2, y, w, h, colors[0], colors[1], colors[2]);
   const ty = y + h * 0.44;
-  if (buy) {
+  if (item === drawStickerPack && buy && !drawPrice(s)) p.ink('用券抽取', x, ty, 35, white, w-20);
+  else if (buy) {
     icon(p, 'sys', 0, x - 60, ty, h * 0.8);
     p.text(item.price, x + 36, ty, h * 0.62, navy, 93, 'center', 900, undefined, true);
   } else
     p.ink(
-      state === 'using' ? '使用中' : owned ? '已拥有' : state === 'sold' ? '已售罄' : item.source,
+      status,
       x,
       ty,
       h * 0.48,
@@ -295,29 +280,41 @@ const description = {
   sticker: '放入贴纸槽，比赛时自动展示',
 };
 type View = 'browse' | 'detail' | 'success';
+type SetSticker = (id?: number) => void;
 
 export class M1Shop {
+  private hit?: { position: number; balls: number; at: number };
   private view: View = 'browse';
   private tab = 0;
   private page = 0;
   private since = -1;
+  private sameButtonDraw = false;
   private pick = shopGoods[0];
   private error = false;
   private paid = 0;
   private equipped = '';
-  private courtBack?: () => void;
+  private returnToCaller?: () => void;
+  private returnLabel = '返回球场';
+  fromAlbum(item: Cosmetic, back: () => void) {
+    this.init(1);
+    this.returnToCaller = back;
+    this.returnLabel = '回收藏册';
+    this.open(item);
+  }
   fromCourt(id: string, back: () => void) {
     const item = shopGoods.find((v) => v.id === id && (v.slot === 'trail' || v.slot === 'ball'));
     if (!item) return;
-    this.courtBack = back;
+    this.returnToCaller = back;
+    this.returnLabel = '返回球场';
     this.open(item);
   }
   private finish(equipped = '') {
-    if (this.courtBack) this.courtBack();
+    if (this.returnToCaller) this.returnToCaller();
     else this.switch('browse', equipped);
   }
   init(tab = 0) {
-    this.courtBack = undefined;
+    this.returnToCaller = undefined;
+    this.hit = undefined;
     this.tab = tab;
     this.page = 0;
     this.switch('browse');
@@ -326,16 +323,23 @@ export class M1Shop {
     this.equipped = equipped;
     this.view = view;
     this.since = -1;
+    this.sameButtonDraw = false;
     this.error = false;
   }
   back() {
-    if (this.courtBack) {
-      this.courtBack = undefined;
+    if (this.returnToCaller) {
+      this.returnToCaller = undefined;
       return false;
     }
     if (this.view === 'browse') return false;
     this.switch('browse');
     return true;
+  }
+  openDraw(back: () => void) {
+    this.init(2);
+    this.returnToCaller = back;
+    this.returnLabel = '返回贴纸';
+    this.open(drawStickerPack);
   }
   private open(item: Cosmetic) {
     this.pick = item;
@@ -343,6 +347,8 @@ export class M1Shop {
   }
   private browse(p: Paint, s: ScreenState, close: () => void, age: number) {
     shopTitle(p, s, '冠军商店', close, true);
+    this.tabs(p, s);
+    if (this.tab === 3) return this.serve(p, s);
     const unlocked = s.islands.cleared[0] >= 10;
     const list =
       this.tab === 0
@@ -350,7 +356,8 @@ export class M1Shop {
         : this.tab === 1
           ? [...exclusiveGoods].sort((a, b) => Number(hasLook(s, b)) - Number(hasLook(s, a)))
           : [drawStickerPack, ...shopStickers];
-    const pages = Math.ceil((list.length - 1) / 4);
+    const perPage = this.tab === 2 ? 12 : 4;
+    const pages = Math.ceil((list.length - 1) / perPage);
     const top = list[0],
       y = 412 + Math.sin(clock(p) * 2.5) * 5;
     const enter = rise(age / 330);
@@ -358,7 +365,7 @@ export class M1Shop {
     const isBoat = top.id === 'boat-orange';
     halo(p, 450, y, 202);
     oval(p, 450, 541, 116 + (y - 412) * 0.8, 13, '#66343444');
-    art(p, s, top, 450, y, (isBoat ? 421 : top.id.startsWith('bonus-') ? 282 : 208) * hero);
+    art(p, s, top, 450, y, (isBoat ? 421 : top === drawStickerPack ? 235 : top.id.startsWith('bonus-') ? 282 : 208) * hero);
     twinkle(p, 450, y, isBoat ? 226 : 150, 128, age);
     badge(p, s, top, 450, 559, 353, 90);
     p.hit(181, 298, 538, 354, () => this.open(top));
@@ -371,7 +378,7 @@ export class M1Shop {
       p.ink(
         this.tab === 1
           ? list.filter((item) => hasLook(s, item)).length + '/' + list.length
-          : remaining(s).length + '/6',
+          : remaining(s).length + '/' + collectionEnd,
         733,
         436,
         31,
@@ -379,15 +386,28 @@ export class M1Shop {
         113,
       );
     }
-    if (!unlocked) {
+    if (!unlocked && this.tab !== 2) {
       p.veil(115, 187, 670, 56);
       p.text('通关熔岩岛开放购买 · 收藏可穿用', 450, 215, 26, white, 473);
     }
     const small = pages > 1,
       h = (small ? 264 : 312) + p.edge * 0.22;
 
-    const cards = list.slice(1 + this.page * 4, 5 + this.page * 4);
-    cards.forEach((item, i) => {
+    const cards = list.slice(1 + this.page * perPage, 1 + (this.page + 1) * perPage);
+    if (this.tab === 2) {
+      const row = (small ? 186 : 218) + p.edge * .16;
+      cards.forEach((item, i) => {
+        const x = 156 + (i % 4) * 196, top = 691 + Math.floor(i / 4) * row;
+        const down = p.hit(x - 91, top, 182, row - 10, () => this.open(item));
+        const cy = top + (down ? 5 : 0);
+        const owned = hasLook(s, item);
+        p.panel(x - 90, cy, 180, row - 13, 24, p.grad(0, cy, 0, cy + row, '#3162be', '#112555'),
+          owned ? '#91f6cb' : '#79b7ff', 3);
+        art(p, s, item, x, cy + (row - 55) / 2, Math.min(158, row - 61));
+        p.ink(item.name, x, cy + row - 42, 30, white, 165);
+        if (owned) icon(p, 'sys', 7, x + 65, cy + 22, 46);
+      });
+    } else cards.forEach((item, i) => {
       const x = 67 + 391 * (i % 2),
         cy = 689 + (h + 17) * Math.floor(i / 2) + (cards.length <= 2 ? 136 : 0);
       const v = rise((age - 48 * i) / 325),
@@ -406,7 +426,7 @@ export class M1Shop {
         item,
         x + 188,
         cy + h * 0.458,
-        item.id === 'trail-star' ? size * 1.28 : item.id.startsWith('bonus-') ? size * 1.45 : size,
+        item.id === 'trail-star' ? size * 1.28 : item.slot === 'trail' && item.skin == null ? size * 1.64 : size,
       );
       badge(p, s, item, x + 188, cy + h - 85, 310, 70);
       if (this.equipped === item.id && age < 900) {
@@ -434,23 +454,113 @@ export class M1Shop {
         );
       p.ink(this.page + 1 + ' / ' + pages, 450, 1298 + dy, 36, white, 139);
     }
-    ['精选', '海岛限定', '贴纸'].forEach((title, i) =>
+  }
+  private tabs(p: Paint, s: ScreenState) {
+    const y = ui.footerY + p.edge;
+    [0, 1, 3, 2].forEach((i, index) => {
+      const x = 29 + index * 214;
       p.button(
-        36 + i * 281,
-        ui.footerY + p.edge + 42 * p.entry(65 + 30 * i),
-        265,
+        x,
+        y + 42 * p.entry(65 + 30 * index),
+        199,
         ui.buttonH,
-        title,
+        ['精选', '限定', '贴纸', '击球赢奖'][i],
         () => {
           if (this.tab === i) return;
+          this.hit = undefined;
           this.tab = i;
           this.page = 0;
           this.since = -1;
         },
         i === this.tab ? 'gold' : 'blue',
-        ui.button,
-      ),
-    );
+        41,
+      );
+      if (i === 3 && this.tab !== i && serveRound(s.islands) === 'first') {
+        p.circle(x + 183, y + 6, 15, '#ff3048', white, 4);
+      }
+    });
+  }
+  private serve(p: Paint, s: ScreenState) {
+    const save = s.islands, day = localDate(), phase = serveRound(save, day);
+    const live = phase === 'first' || phase === 'second';
+    if (live) this.hit = undefined;
+    const age = Math.max(0, p.now - this.since);
+    const result = this.hit;
+    const hit = result?.balls === 15;
+    const retry = phase === 'offer' && offerLabel(s, 'replay');
+    const gift = offerLabel(s, 'gift');
+    const message = s.islandDirty ? '保存失败，稍后重试' : sponsor.message;
+    const t = clock(p);
+    const ry = 419 + 7 * Math.sin(t * 2.2);
+    halo(p, 450, ry, 208);
+    oval(p, 450, 546, 110, 11, '#58373850');
+    icon(p, 'sys', 0, 450, ry, 234);
+    twinkle(p, 450, ry, 149, 109, age);
+    if (result) burst(p, p.now - result.at);
+    p.veil(90, 171, 720, 95);
+    p.ink(live ? phase === 'first' ? '每日免费击球' : '再战一球' : result ?
+      (hit ? '完美击球！' : '击球成功！') : '今日击球完成', 450, 217, 49, white, 624);
+    if (!message) p.ink(result ? '冠军网球 +' + result.balls : live ? '瞄准金区赢 15 球' : '今日奖励已到账', 450, 604, 46, yellow, 633);
+
+    const y = 692 + p.edge * .19;
+    deck(p, 68, y, 764, 408);
+    p.ink(live ? '球到金区时，点下方按钮' : retry ? '再挑战一次，保留上次奖励' : '明天再来挑战金区', 450, y + 56, 37, white, 703);
+    const cy = y + 162, w = 600;
+    // Read the marker position captured when the player pressed, not when
+    // their thumb left the screen. Motion-off suppresses effects, not timing.
+    const progress = live ? 1 - Math.abs((age / 1270) % 2 - 1) : result?.position ?? .5;
+    p.panel(134, cy - 34, 632, 68, 34, '#05153d', '#97dcff', 4);
+    p.panel(143, cy - 24, 614, 48, 24, p.grad(0, cy - 24, 0, cy + 24, '#72dfff', '#2079ed'));
+    p.panel(450 - w * perfectRadius, cy - 28, 2 * w * perfectRadius, 56, 11,
+      p.grad(0, cy - 28, 0, cy + 28, '#fff970', '#ffa515'), '#fffec4', 4);
+    const cx = 150 + w * progress;
+    p.circle(cx, cy, 38, navy);
+    displayBall(p, '', cx, cy, 32, t);
+    p.ink('普通 +5', 246, cy + 69, 32, aqua, 172);
+    p.ink('金区 +15', 450, cy + 69, 34, yellow, 171);
+    p.ink('普通 +5', 654, cy + 69, 32, aqua, 172);
+
+    if (live) {
+      p.button(159, y + 273, 582, 105, '击球', () => {
+        if (age < 270 || s.islandDirty || save !== s.islands) return;
+        const balls = scoreServe(s, day, phase, progress);
+        if (balls) this.hit = { balls, position: progress, at: p.now };
+      }, 'gold', 53);
+    } else if (retry) {
+      p.button(159, y + 273, 582, 105, retry, () => {
+        if (age < 380 || (result && p.now - result.at < 550)) return;
+        void sponsor.run('replay', () => {
+          if (save !== s.islands || !shopOffer(s, 'replay', day)) return false;
+          this.since = -1;
+          return true;
+        });
+      }, 'aqua', 43);
+    } else p.ink('今日已完成', 450, y + 324, 44, '#afff9c');
+
+    if (message) {
+      p.veil(0, 556, 900, 101);
+      p.ink(message, 450, 605, 39, yellow, 618);
+    }
+    const fy = 1165 + p.edge * .45;
+    deck(p, 68, fy, 764, 169);
+    if (!sponsor.label('gift')) {
+      icon(p, 'sys', 0, 172, fy + 83, 110);
+      p.ink('赢来的球可以在精选里换外观', 509, fy + 60, 35, yellow, 520);
+      p.ink('也可以去贴纸页抽取新贴纸', 509, fy + 113, 30, white, 520);
+      return;
+    }
+    icon(p, 'sys', 6, 154, fy + 83, 115);
+    p.ink('每日礼包', 321, fy + 53, 41, white, 191);
+    p.ink('冠军网球 ×' + giftBalls, 321, fy + 111, 30, yellow, 196);
+    if (gift) p.button(458, fy + 33, 333, 100, gift, () => {
+      if (age < 330) return;
+      void sponsor.run('gift', () => save === s.islands && shopOffer(s, 'gift', day));
+    }, 'aqua', 39);
+    else {
+      const claimed = save.offers.date >= day && save.offers.gift;
+      const status = claimed ? '已领取' : !offersLeft(save) ? '今日次数已用完' : '暂不可用';
+      p.ink(status, 628, fy + 85, 39, claimed ? '#afff9c' : aqua, 317);
+    }
   }
   private preview(p: Paint, s: ScreenState, item: Cosmetic, age: number) {
     const t = clock(p),
@@ -472,21 +582,17 @@ export class M1Shop {
       displayBall(p, item.id, 450, 553 + dy, 130, t);
       twinkle(p, 450, 553 + dy, 151, 145, age);
     } else if (item.slot === 'frame') {
-      for (const [x, square] of [
-        [309, true],
-        [591, false],
-      ] as const) {
-        if (square) playerFace(p, s.identity.avatar, x - 92, 415 + dy, 184);
-        else playerFace(p, s.identity.avatar, x - 82, 418 + dy, 164, true);
-        frameArt(p, item.id, x, 507 + dy, 188, square);
-        p.ink(square ? '大厅' : '战绩', x, 681, ui.body);
-      }
+      halo(p, 450, 515 + dy, 198);
+      art(p, s, item, 450, 523 + dy, 371);
     } else if (item === drawStickerPack) {
       const pool = remaining(s);
       deck(p, 65, 318, 770, 462);
-      p.ink(pool.length ? '可抽取  ' + pool.length + ' / 6' : '普通贴纸', 450, 373, 37, yellow, 685);
-      if (!pool.length) p.ink('已集齐全部普通贴纸', 450, 598, 46);
-      pool.forEach((q, i) =>
+      p.ink(pool.length ? '可抽取  ' + pool.length + ' / ' + collectionEnd + ' · 部分预览' : '贴纸', 450, 373, 37, yellow, 685);
+      if (!pool.length) {
+        const left = collectionEnd - s.islands.m1.stickers.length;
+        p.ink(left ? '剩余 ' + left + ' 张贴纸在宝箱中' : '已集齐全部 ' + collectionEnd + ' 张贴纸', 450, 598, 46, yellow, 675);
+      }
+      pool.slice(0, 6).forEach((q, i) =>
         art(
           p,
           s,
@@ -508,9 +614,11 @@ export class M1Shop {
     }
     g.restore();
   }
-  private detail(p: Paint, s: ScreenState, age: number, goStickers: () => void, goChallenge: () => void) {
+  private detail(p: Paint, s: ScreenState, age: number, goStickers: SetSticker, goChallenge: (tide?: boolean, honor?: boolean) => void) {
     const item = this.pick,
       state = usable(s, item);
+    const price = item === drawStickerPack ? drawPrice(s) : item.price;
+    const drawOnly = !hasLook(s, item) && item.sticker !== undefined;
     const cancel = () => this.finish();
     const owned = state === 'owned' || state === 'using';
     shopTitle(p, s, '外观预览', cancel);
@@ -521,13 +629,11 @@ export class M1Shop {
       art(p, s, item, 190, 1161, item.id === 'boat-orange' ? 172 : 150);
       p.ink(
         item === drawStickerPack
-          ? '随机普通贴纸'
-          : item.source
-            ? '海岛限定'
-            : item.slot === 'sticker'
-              ? item.price === 100
-                ? '特别贴纸'
-                : '普通贴纸'
+          ? '随机贴纸'
+          : item.slot === 'sticker'
+            ? '抽取贴纸'
+            : item.source
+              ? '海岛限定'
               : '冠军商店',
         322,
         1089,
@@ -537,7 +643,8 @@ export class M1Shop {
         'left',
       );
       p.text(
-        item === drawStickerPack ? '从未拥有的普通贴纸中等概率获得一张' : description[item.slot],
+        item === drawStickerPack ? state === 'sold' ? '当前没有可抽取的贴纸' :
+          '未拥有的贴纸等概率抽取，宝箱预留除外' : description[item.slot],
         322,
         1156,
         ui.note,
@@ -548,38 +655,44 @@ export class M1Shop {
       const balls = s.islands.m1.balls;
       const hint =
         state === 'short'
-          ? '还差 ' + (item.price - balls) + ' 冠军网球'
+          ? '还差 ' + (price - balls) + ' 冠军网球'
           : state === 'exclusive'
             ? item.source + '可获得'
             : state === 'sold'
-              ? '已集齐'
+              ? s.islands.m1.stickers.length < collectionEnd ? '开箱后可装备' : '已集齐'
               : state === 'locked'
                 ? '通关熔岩岛后可购买'
                 : state === 'using' || s.stickerSlots.includes(item.sticker)
                   ? '使用中'
                   : '已拥有';
-      if (state === 'buy') {
+      if (state === 'buy' && price === 0) {
+        p.ink('贴纸抽取券 ×' + s.islands.m1.tickets + ' · 消耗 1 张', 322, 1224, 36, yellow, 478, 'left');
+      } else if (state === 'buy') {
         icon(p, 'sys', 0, 361, 1223, 73);
-        p.ink(balls + '   →   ' + (balls - item.price), 426, 1225, 44, white, 367, 'left');
+        p.ink(balls + '   →   ' + (balls - price), 426, 1225, 44, white, 367, 'left');
       } else p.ink(hint, 322, 1224, 37, state === 'short' ? yellow : white, 478, 'left');
     });
+    if (state === 'sold' && this.returnToCaller) {
+      p.button(94, ui.footerY + p.edge * 0.72, 712, ui.buttonH, this.returnLabel, cancel, 'gold', ui.button);
+      return;
+    }
     p.button(
       36,
       ui.footerY + p.edge * 0.72,
       270,
       ui.buttonH,
-      this.courtBack ? '返回球场' : '返回',
+      this.returnToCaller ? this.returnLabel : '返回',
       cancel,
       'blue',
       ui.button,
     );
     const label =
       state === 'buy'
-        ? '购买　　　 ' + item.price
+        ? !price ? '用券抽取' : item === drawStickerPack ? '抽取　　　 ' + price : '购买　　　 ' + price
         : state === 'sold'
-          ? '返回商店'
-          : !owned
-            ? '去挑战'
+          ? '设置贴纸'
+          : drawOnly ? '去抽取' : !owned
+            ? item.id.endsWith('-tide') ? '去回访' : item.id==='frame-legend' ? '查看荣誉' : '去挑战'
             : item.slot === 'sticker'
               ? '设置贴纸'
               : state === 'using'
@@ -592,35 +705,42 @@ export class M1Shop {
       ui.buttonH,
       label,
       () => {
-        if (this.view !== 'detail' || age < 220) return;
+        // Reduced motion skips animation only. A second tap at the same
+        // position must not confirm a purchase on a freshly opened page.
+        if (this.view !== 'detail' || this.pick !== item || p.now - this.since < (this.sameButtonDraw ? 300 : 220)) return;
         if (state === 'buy') {
+          if (item === drawStickerPack && price !== drawPrice(s)) return;
           const result = buyLook(s, item.id);
           if (!result) {
             this.error = true;
             return;
           }
-          this.paid = item.price;
+          this.paid = price;
           this.pick = result;
           this.switch('success');
-        } else if (state === 'sold') cancel();
-        else if (!owned) goChallenge();
-        else if (item.slot === 'sticker') goStickers();
+        } else if (state === 'sold') goStickers();
+        else if (drawOnly) {
+          this.open(drawStickerPack);
+          this.sameButtonDraw = true;
+        }
+        else if (!owned) goChallenge(item.id.endsWith('-tide'),item.id==='frame-legend');
+        else if (item.slot === 'sticker') goStickers(item.sticker);
         else if (wearLook(s, item.id, state !== 'using')) this.finish(item.id);
         else this.error = true;
       },
       state === 'short' ? 'aqua' : 'gold',
       ui.button,
     );
-    if (state === 'buy') icon(p, 'sys', 0, 604, ui.footerY + p.edge * 0.72 + 52, 82);
+    if (state === 'buy' && price) icon(p, 'sys', 0, 604, ui.footerY + p.edge * 0.72 + 52, 82);
   }
-  private success(p: Paint, s: ScreenState, age: number, goStickers: () => void) {
+  private success(p: Paint, s: ScreenState, age: number, goStickers: SetSticker) {
     p.shiftY(-p.edge, () => wallet(p, s));
     const t = clock(p),
       v = rise(age / 410),
       j = 8 * Math.sin(t * 3);
     halo(p, 450, 555, 302 + 35 * Math.sin(Math.PI * v), this.pick.slot === 'ball');
     const g = p.g;
-    if (p.motion && age < 1280) {
+    if (this.paid && p.motion && age < 1280) {
       const amount = rise(age / 285);
       g.save();
       g.globalAlpha *= amount * clamp((1280 - age) / 310);
@@ -632,7 +752,7 @@ export class M1Shop {
     g.translate(450, 266 - p.edge * 0.5);
     const bounce = v + 0.18 * Math.sin(v * Math.PI);
     g.scale(bounce, bounce);
-    p.ink('购买成功！', 10, 0, 91, p.grad(0, -40, 0, 42, '#fffb9b', '#ffed51', '#ffbc17'), 444);
+    p.ink(this.pick.sticker !== undefined ? '抽取成功！' : '购买成功！', 10, 0, 91, p.grad(0, -40, 0, 42, '#fffb9b', '#ffed51', '#ffbc17'), 444);
     for (const dx of [-1, 1]) icon(p, 'sys', 1, dx * 278, 14, 86);
     g.restore();
     const item = this.pick;
@@ -676,7 +796,7 @@ export class M1Shop {
       1410 + p.edge,
       354,
       149,
-      this.courtBack ? '返回球场' : '返回商店',
+      this.returnToCaller ? this.returnLabel : '返回商店',
       () => this.finish(),
       'blue',
       53,
@@ -688,8 +808,8 @@ export class M1Shop {
       149,
       item.slot === 'sticker' ? '设置贴纸' : '立即使用',
       () => {
-        if (age < 380 || this.view !== 'success') return;
-        if (item.slot === 'sticker') goStickers();
+        if (p.now - this.since < 380 || this.view !== 'success') return;
+        if (item.slot === 'sticker') goStickers(item.sticker);
         else if (wearLook(s, item.id)) this.finish(item.id);
         else this.error = true;
       },
@@ -697,7 +817,7 @@ export class M1Shop {
       58,
     );
   }
-  draw(p: Paint, s: ScreenState, close: () => void, goStickers: () => void, goChallenge: () => void) {
+  draw(p: Paint, s: ScreenState, close: () => void, goStickers: SetSticker, goChallenge: (tide?: boolean, honor?: boolean) => void) {
     if (this.since < 0) this.since = p.now;
     const age = p.motion ? p.now - this.since : 1e5;
     // The opaque stall covers the full viewport, including the safe area.

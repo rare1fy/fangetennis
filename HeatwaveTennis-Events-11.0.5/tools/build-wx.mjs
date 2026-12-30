@@ -1,17 +1,22 @@
 import { looks } from './roster.mjs';
 import { jerseyAsset, nativeJersey } from './jerseys.mjs';
 import { previewCast } from './preview.mjs';
+import { liteArt } from './wx-lite.mjs';
 import sharp from 'sharp';
 import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
 import { loadEnv } from 'vite';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const { values } = parseArgs({ options: { out: { type: 'string' } } });
-const out = values.out || join(root, 'dist-wx');
+const { values } = parseArgs({ options: { out: { type: 'string' }, lite: { type: 'boolean' } } });
+if (values.lite && values.out !== undefined) throw Error('--lite only writes to dist-wx-lite. Omit --out.');
+const out = values.out || join(root, values.lite ? 'dist-wx-lite' : 'dist-wx');
+if (values.lite && lstatSync(out, { throwIfNoEntry: false })?.isSymbolicLink()) {
+  throw Error('Refusing redirected dist-wx-lite directory.');
+}
 const projectFile = join(out, 'project.config.json');
 const project = existsSync(projectFile) ? JSON.parse(readFileSync(projectFile, 'utf8')) : {};
 const maxPack = 4 * 1048576;
@@ -114,8 +119,15 @@ for (const id of looks.keys()) {
   if (!files[group + '/game.js']) addPack(group);
   files[paths[id]] = buffer;
 }
-const previews = await previewCast(records, (_, id) => {
+const previews = await previewCast(records, (packed, id) => {
   const group = paths[id].split('/')[0];
+  // Store the original deflate blocks directly. Only the selected detail
+  // mesh is read, and loading its jersey no longer parses a long JS string.
+  if (values.lite) {
+    const file = group + '/' + id + '.bin';
+    files[file] = packed;
+    return file;
+  }
   files[group + '/game.js'] +=
     'GameGlobal.__tennisFull[' + id + ']=' + JSON.stringify(records[id].data) + ';\n';
   return group;
@@ -123,17 +135,19 @@ const previews = await previewCast(records, (_, id) => {
 files[boot] += 'GameGlobal.__tennisJerseys=' + JSON.stringify(paths) + ';\n';
 files[boot] += 'GameGlobal.__tennisCast=' + JSON.stringify(previews) + ';\n';
 
-// Preserve the original PNG bytes whenever possible. Only oversized atlases
-// need lossless horizontal strips, drawn at 1:1 on a native canvas at load time.
+// Keep import keys stable even if a lite background uses a physical .jpg path.
+// Only the full build needs horizontal strips for the largest PNG atlases.
 const sheets = {};
 const strips = [];
 for (const name of [...images.keys()].sort()) {
-  const data = readFileSync(images.get(name));
+  const source = readFileSync(images.get(name));
+  const { file, data } = values.lite ? await liteArt(name, source) : { file: name, data: source };
   sheets[name] = [];
   if (data.length <= imageBudget) {
-    strips.push({ name, index: 0, file: name, data });
+    strips.push({ name, index: 0, file, data });
     continue;
   }
+  if (values.lite) throw Error('Lite image no longer fits a single package: ' + file);
   const { width, height } = await sharp(data).metadata();
   const rows = Math.ceil(height / Math.ceil(data.length / (3 * 1048576)));
   for (let top = 0, index = 0; top < height; top += rows, index++) {
@@ -160,15 +174,45 @@ for (const { name, index, file, data } of strips.sort((a, b) => b.data.length - 
   files[path] = data;
 }
 files[boot] += 'GameGlobal.__tennisImages=' + JSON.stringify(sheets) + ';\n';
-const musicData = Object.fromEntries(
-  [...music].sort(([a], [b]) => a.localeCompare(b)).map(([name, path]) => [
-    name,
-    'data:audio/wav;base64,' + readFileSync(path).toString('base64'),
-  ]),
-);
+const musicData = {};
+for (const [name, path] of [...music].sort(([a], [b]) => a.localeCompare(b))) {
+  const wav = readFileSync(path);
+  if (values.lite) {
+    const file = 'club/' + name + '.wav';
+    files[file] = wav;
+    musicData[name] = file;
+  } else musicData[name] = 'data:audio/wav;base64,' + wav.toString('base64');
+}
 files[boot] += 'GameGlobal.__tennisMusic=' + JSON.stringify(musicData) + ';\n';
 files['game.json'] = json({ deviceOrientation: 'portrait', showStatusBar: false, subpackages });
+if (values.lite) {
+  // Refuse a changed layout before writing, without deleting local project files.
+  if (existsSync(out)) {
+    for (const dir of readdirSync(out, { withFileTypes: true })) {
+      if (dir.isSymbolicLink()) throw Error('Refusing redirected export path ' + dir.name);
+      if (!dir.isDirectory() || !/^art\d+$/.test(dir.name)) continue;
+      for (const file of readdirSync(join(out, dir.name))) {
+        const path = dir.name + '/' + file;
+        if (/\.(png|jpg)$/.test(file) && !Object.prototype.hasOwnProperty.call(files, path)) {
+          throw Error('Stale lite art ' + path + '. Back up dist-wx-lite and build into a fresh directory.');
+        }
+      }
+    }
+  }
+  let packaged = 0;
+  for (const [name, contents] of Object.entries(files)) {
+    if (name.includes('/')) packaged += Buffer.byteLength(contents);
+    const stat = lstatSync(join(out, name), { throwIfNoEntry: false });
+    if (stat && (stat.isSymbolicLink() || stat.nlink > 1)) {
+      throw Error('Refusing redirected export path ' + name);
+    }
+  }
+  if (packaged > 30 * 1048576) {
+    throw Error('Lite subpackages exceed the 30 MiB project budget.');
+  }
+}
 for (const [name, contents] of Object.entries(files)) {
+  if (values.lite && name === 'project.config.json' && existsSync(projectFile)) continue;
   const path = join(out, name);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, contents);
@@ -189,9 +233,10 @@ for (const [name, size] of packs) {
   console.log('[wx]', name, mib(size));
   if (size >= maxPack) throw Error(name + ' exceeds 4 MiB');
 }
-console.log('[wx]', out, mib(total), images.size, 'PNGs, rewarded ID', rewarded ? 'configured' : 'unset');
+console.log('[wx]', out, mib(total), images.size, values.lite ? 'images,' : 'PNGs,', 'rewarded ID', rewarded ? 'configured' : 'unset');
 const packaged = total - packs[0][1];
 console.log('[wx] subpackages', mib(packaged), '(startup includes club and resident image packages)');
+if (values.lite && packaged > 30 * 1048576) throw Error('Lite subpackages exceed 30 MiB on disk.');
 if (packaged > 30 * 1048576)
   console.warn(
     '[wx] Local verification only: subpackages exceed 30 MiB. Check the app quota and move assets to remote storage before release.',

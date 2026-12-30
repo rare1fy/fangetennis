@@ -1,3 +1,4 @@
+import { openWhenReady } from './chestClock';
 import { describe, expect, it } from 'vitest';
 import { islandKey, tourFrom } from '../src/core/islandTour';
 import { Match } from '../src/core/match';
@@ -70,7 +71,7 @@ describe('Island first-clear account and character score', () => {
     win(g, 3, 1);
     expect(g.islandDirty).toBe(true);
     expect(g.reward).not.toContain('首次通关');
-    expect(g.takeChest(0)).toHaveLength(1);
+    expect(openWhenReady(g, 0)).toHaveLength(1);
     const h = load();
     expect(h.islands.cleared[0]).toBe(4);
     expect(h.islands.boxes).toHaveLength(0);
@@ -114,7 +115,7 @@ describe('Island first-clear account and character score', () => {
     expect(restored.rank10()).toBe(1012);
     expect(restored.circuit.xp[2]).toBe(xp);
     expect(restored.claimPrize(0, 5)).toBe(false);
-    expect(restored.islands.m1.stickers).toEqual([66]);
+    expect(restored.islands.m1.tickets).toBe(1);
     expect(restored.islands.boxes).toEqual([g.islandAward]);
   });
 
@@ -161,7 +162,7 @@ describe('Island first-clear account and character score', () => {
     expect(h.islands.boxes).toEqual([g.islandAward]);
     expect(h.islands.boxes[0].seq).toBe(100);
     expect(h.claimPrize(9, 30)).toBe(true);
-    expect(h.takeChest(0)).toHaveLength(3);
+    expect(openWhenReady(h, 0)).toHaveLength(3);
     expect(h.islands.m1.balls).toBe(60 + 30 + 8); // Elite star award, gold chest, mastered cup.
     expect(h.rank10()).toBe(1000);
     store.reject = () => false;
@@ -194,7 +195,7 @@ describe('Island first-clear account and character score', () => {
       expected[hero] += stage === 9 ? 20 : stage === 4 || slot >= 60 ? 12 : 8;
       expect(g.rank10()).toBe(1000);
       expect(g.islandDirty).toBe(true);
-      expect(g.takeChest(0)).toHaveLength(g.islandAward!.items.length);
+      expect(openWhenReady(g, 0)).toHaveLength(g.islandAward!.items.length);
     }
     const interrupted = disk.get(islandKey)!;
     expect(JSON.parse(interrupted).m1.pendingScores).toHaveLength(100);

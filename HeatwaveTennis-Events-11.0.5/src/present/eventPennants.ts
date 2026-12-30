@@ -30,14 +30,18 @@ export function eventPennants(scene: T.Scene) {
   cloth.frustumCulled = false;
   scene.add(cloth);
   return (s: CourtFrame) => {
+    const zone = s.court?.zone;
+    const crosswind = zone?.kind === "wind" && s.phase === "live" && s.time >= zone.at && s.time < zone.until
+      ? zone.dir : 0;
     cloth.visible =
-      (s.eventId === 3 || s.eventId === 6) &&
+      (s.eventId === 3 || s.eventId === 6 || !!crosswind) &&
       s.training < 0 &&
       (s.phase === "live" || s.phase === "ready");
     if (!cloth.visible) return;
     const clock = s.motionOK ? s.time : 0;
-    const wind =
-      s.eventId === 3 ? (s.round % 2 ? 1 : -1) : (s.ball.wind10 ?? vortexWind(s.time)) / 2;
+    const wind = s.eventId === 6
+      ? (s.ball.wind10 ?? vortexWind(s.time)) / 2
+      : crosswind || (s.round % 2 ? 1 : -1);
     const direction = wind * (s.ball.viewer106 || 1);
     for (let n = 0; n < 2; n++) {
       for (let i = 0; i <= 8; i++) {

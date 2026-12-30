@@ -66,7 +66,7 @@ it('skills-test', () => {
             m = models[id];
           assert.equal(shot.hold, game.hitstop);
           if (u) {
-            assert.equal(shot.hold, hz === 30 ? 0.62 : hz === 60 ? 0.32 : 0.15);
+            assert.equal(shot.hold, hz === 30 ? 0.23 : hz === 60 ? 0.14 : 0.08);
             assert.equal(game.ball.cutIn, true);
             assert.equal(game.focus.banner, hz === 120 ? 0.72 : 1.12);
           }

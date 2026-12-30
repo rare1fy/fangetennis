@@ -1288,7 +1288,7 @@ function courtSurface(n){
  if(/^(Sole|Grip|Butt|Tape|Hoop$|Throat|Strings)/.test(n))return 'rubber'
  return 'cloth'
 }
-function aceFinish(T,root,enabled=true){
+function aceFinish(T,root,enabled=true,sharedInk=false){
  const seen=new Set(),shared=new Map()
  const pbr={skin:[.72,0],hair:[.68,0],cloth:[.94,0],leather:[.53,0],rubber:[.87,0],glass:[.22,.18],metal:[.29,.62]}
  root.traverse(o=>{
@@ -1308,7 +1308,10 @@ function aceFinish(T,root,enabled=true){
   seen.add(m);m.userData.surface=surface;
   [m.roughness,m.metalness]=pbr[surface];
   if(!enabled){m.onBeforeCompile=()=>{};m.customProgramCacheKey=()=>'';m.needsUpdate=true;return}
-  m.customProgramCacheKey=()=>'courtInk3_'+kind;
+  // Geometry batching still needs the original surface layer even when
+  // several materials reuse the same compiled shader.
+  if(sharedInk)m.userData.inkLayer=kind;
+  m.customProgramCacheKey=()=>sharedInk?'courtInk3_guest':'courtInk3_'+kind;
   m.onBeforeCompile=shader=>{
    const vary='varying vec3 courtCoord; varying vec3 objectPoint; varying vec2 cutUV;\n'
    shader.vertexShader=vary+shader.vertexShader.replace('#include <begin_vertex>',`
@@ -1316,9 +1319,10 @@ function aceFinish(T,root,enabled=true){
     cutUV=uv;objectPoint=position;
     courtCoord=vec3(cos(6.2831853*uv.x),sin(6.2831853*uv.x),uv.y);
    `);
-   shader.fragmentShader=vary+shader.fragmentShader.replace('#include <opaque_fragment>',`
+   if(sharedInk)shader.uniforms.courtLayer={value:kind};
+   shader.fragmentShader=(sharedInk?'uniform int courtLayer;\n':'')+vary+shader.fragmentShader.replace('#include <opaque_fragment>',`
    {
-    const int layer=${kind};
+    ${sharedInk?'int layer=courtLayer;':'const int layer='+kind+';'}
     vec3 N=normalize(normal),V=normalize(vViewPosition),L=normalize(mat3(viewMatrix)*vec3(-.47,.61,.71));
     float powerScale=1.;
     #if NUM_DIR_LIGHTS > 0
@@ -1427,7 +1431,7 @@ export function vinylUpper(T,p,hero,k,t,options) {
 }
 const states={Hold:14,Toss:14,Serve:14,Ready:1,Charge:1,SplitStep:16,Drive:6,Backhand:7,Block:15,Smash:12,Retreat:5,Sprint:4,Miss:41,Recover:28,Stagger:29,Slip:40,Portrait:30,Victory:18,Defeat:19,Fatigue:42,Jump:8,QuickJump:9,JumpForward:10,JumpBack:11,Scissor:17,Low:13,Knockback:39};
 const pairs={Dive:[27,26],Shuffle:[3,2],Brake:[21,20],Lob:[22,23],Slice:[24,25],Slide:[32,31],Reach:[38,37],Turn:[34,33],RunningShot:[35,36]};
-export function createVinyl(T,player=0,{light=true,demoBall=false,court=false}={}){
+export function createVinyl(T,player=0,{light=true,demoBall=false,court=false,sharedInk=false}={}){
  const root=new T.Group();let actor,skin,last=0,fraction=0,ball,racket;
  function dispose(){if(!actor)return;const resources=new Set();actor.traverse(o=>{if(o.isMesh){if(o.skeleton)resources.add(o.skeleton);resources.add(o.geometry);resources.add(o.material);if(o.material.map)resources.add(o.material.map)}});resources.forEach(o=>o.dispose());actor.removeFromParent();actor=null}
  function sample(id,elapsed=0,wallMs=elapsed*1000,expression=-1){
@@ -1441,7 +1445,7 @@ export function createVinyl(T,player=0,{light=true,demoBall=false,court=false}={
   if(!Number.isInteger(i)||i<0||i>5)throw RangeError('skin 0..5');
   if(actor&&i===skin)return;
   let newActor=makePlayer(T,i,court);dispose();skin=i;actor=newActor;root.add(actor);
-  if(light)aceFinish(T,actor);racket=actor.getObjectByName('Racket');ball=actor.getObjectByName('TennisBall');
+  if(light)aceFinish(T,actor,true,sharedInk);racket=actor.getObjectByName('Racket');ball=actor.getObjectByName('TennisBall');
   sample(last,fraction*vinylClips(i)[last].duration)
  }
  function idFor(action,left=false){return pairs[action]?.[left?1:0]??states[action]??null}

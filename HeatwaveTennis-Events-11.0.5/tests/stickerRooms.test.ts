@@ -53,6 +53,7 @@ it('syncs cosmetic presets on the first frame, reconnect and rematch; ignores in
   const created = vi.spyOn(Match.prototype, 'roomEngine');
   const a = new Match(),
     b = new Match();
+  a.islands.m1.stickers = b.islands.m1.stickers = Array.from({ length: 48 }, (_, i) => i);
   a.stickerSlots = [47, 0, 1, 15, 17];
   a.stickerWins = 2;
   b.stickerSlots = [1, 7, 19, 42, 8];

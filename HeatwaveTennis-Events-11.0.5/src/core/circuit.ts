@@ -1,4 +1,6 @@
-import { islandConfig } from './islandTour';
+import { islandConfig, type stageInfo } from './islandTour';
+import { settleArena } from './m3Arena';
+import { isVoyage, seasonDay, settleVoyage, voyageBoard, type VoyageCard, type VoyageKind } from './m2Voyage';
 import { hasSurfTrail, surfXP } from './m1Cosmetics';
 import type { Match } from './match';
 
@@ -37,11 +39,9 @@ export const challenges = [
 export const venues = ['晴昼', '日落', '星夜'];
 // Only to preserve legacy color preferences when reading old saves.
 const mastery = [0, 20, 60, 120];
-export type Activity = 'island' | 'solo' | 'journey' | 'daily' | 'drill' | 'cup';
+export type Activity = 'island' | 'solo' | 'journey' | 'daily' | 'drill' | 'cup' | VoyageKind | 'arena';
 export const circuitKey = 'tennis.circuit.1';
-export function seasonDay(now = Date.now()) {
-  return Math.floor((now + 28800000) / 86400000);
-}
+export { seasonDay };
 export function dailyEvent(day = seasonDay()) {
   return [10, 7, 9, 2, 11, 6, 0, 3, 12, 1, 8, 5][day % 12];
 }
@@ -79,11 +79,15 @@ export function nextStop(c: Circuit) {
   const i = c.stars.indexOf(0);
   return i < 0 ? 6 : i;
 }
-export function circuitConfig(s: Match, kind: Activity, slot = 0) {
+export function circuitConfig(s: Match, kind: Activity, slot = 0, skipDrop = false): ReturnType<typeof stageInfo> | VoyageCard | undefined {
   const c = s.circuit;
   if (!Number.isInteger(slot) || slot < 0) return;
   const day = seasonDay();
-  if (kind === 'island') return islandConfig(s.islands, slot);
+  if (isVoyage(kind)) {
+    const card = voyageBoard(s.islands, day)[kind];
+    return card && card.slot === slot ? card : undefined;
+  }
+  if (kind === 'island') return islandConfig(s.islands, slot, skipDrop);
   if (kind === 'journey' && slot < 6 && slot <= nextStop(c)) {
     const [rival, title, level, event] = stations[slot];
     return { rival, title, level, event, length: slot === 5 ? 7 : 5, slot, day };
@@ -124,6 +128,8 @@ export function circuitConfig(s: Match, kind: Activity, slot = 0) {
   }
 }
 export function settleCircuit(s: Match, win: boolean, soloXp = 0) {
+  if (isVoyage(s.activity)) return settleVoyage(s, win);
+  if (s.activity === 'arena') return settleArena(s, win);
   const c = s.circuit,
     h = s.hero,
     n = s.activitySlot,
@@ -177,6 +183,7 @@ export function settleCircuit(s: Match, win: boolean, soloXp = 0) {
         : '晋级' + (n ? '决赛' : '半决赛');
   }
   const unlocked = hasSurfTrail(s);
+  if (kind === 'island' && s.m1Result) s.m1Result.xpGained = xp;
   c.xp[h] += xp;
   s.tour.mp[h] = c.xp[h];
   const venue = previous < 2 && hasVenue(c, previous + 1) ? venues[previous + 1] + '球场解锁' : '';

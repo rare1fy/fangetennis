@@ -39,6 +39,14 @@ function strokeClock(stroke: string, age: number) {
 // is per court seat (not per hero), including in same-character matches.
 export function createRallyPose(deferWorld = false) {
   const move = createFootwork();
+  const fromQ = new Quaternion(), toQ = new Quaternion(), angles = new T.Euler();
+  const axis = new Vector3(), normal = new Vector3(), right = new Vector3(), basis = new T.Matrix4();
+  function orient(v: any, q: Quaternion) {
+    axis.fromArray(v.axis).normalize();
+    right.crossVectors(axis, normal.fromArray(v.normal)).normalize();
+    return q.setFromRotationMatrix(basis.makeBasis(right, axis, normal.crossVectors(right, axis)));
+  }
+  const contacts = new Map<number, {axis: number[]; grip: number[]}>();
   const seats = [0, 1].map(() => ({
     player: undefined as Athlete | undefined,
     phase: '',
@@ -370,6 +378,25 @@ export function createRallyPose(deferWorld = false) {
     m.userData.clip = k;
     const strike = clip.hit != null && !missed;
     const relative = strike ? (plan?.dive ? -plan.eta : t - clip.hit) : 1;
+    // Transfer weight across the planted shoes only after contact. The hand
+    // trails the turn of the hips, with the free arm balancing the finish.
+    if (state.motionOK && !overlay && !power && !plan && !incoming && live &&
+        (k === 6 || k === 7 || k === 35 || k === 36) && relative > .025 && relative < .32) {
+      const turn = k === 6 || k === 35 ? 1 : -1;
+      const force = k >= 35 ? .65 : 1;
+      const drive = force * T.MathUtils.smoothstep(relative,.025,.107) * (1-T.MathUtils.smoothstep(relative,.128,.304));
+      const finish = force * T.MathUtils.smoothstep(relative,.075,.176) * (1-T.MathUtils.smoothstep(relative,.191,.32));
+      p.hip[0] += .017 * drive * turn;
+      p.hip[1] += .009 * drive;
+      p.hip[2] += .011 * drive;
+      p.body[1] += .146 * drive * turn;
+      p.body[2] -= .05 * drive * turn;
+      p.head[1] -= .113 * drive * turn;
+      p.grip[1] += .038 * finish;
+      p.grip[0] += .019 * finish * turn;
+      p.off[0] += .013 * drive;
+      p.off[1] -= .014 * finish;
+    }
     // Blend the authored targets before solving the arms, never detach the racket from the grip.
     if (!current || k !== seat.clip) {
       seat.start = current ? seat.previous : null;
@@ -389,23 +416,17 @@ export function createRallyPose(deferWorld = false) {
       // Euler components wrap by pi when a chaser opens the hips past
       // 90 degrees. Take the short arc for body, both shoes and racket.
       const mixRotation = (from: number[], to: number[]) => {
-        const rotation = (v: number[]) => new Quaternion().setFromEuler(new T.Euler(v[0], v[1], v[2]));
-        const e = new T.Euler().setFromQuaternion(rotation(from).slerp(rotation(to), a));
-        return [e.x, e.y, e.z];
+        fromQ.setFromEuler(angles.set(from[0],from[1],from[2]));
+        toQ.setFromEuler(angles.set(to[0],to[1],to[2]));
+        angles.setFromQuaternion(fromQ.slerp(toQ,a));
+        return [angles.x, angles.y, angles.z];
       };
       if (a < 1) {
         for (const key of ['body', 'head']) p[key] = mixRotation(seat.start[key], p[key]);
         p.footRot = p.footRot.map((v: number[], i: number) => mixRotation(seat.start.footRot[i], v));
-        const orient = (v: any) => {
-          const axis = new Vector3().fromArray(v.axis).normalize();
-          const right = axis.clone().cross(new Vector3().fromArray(v.normal)).normalize();
-          return new Quaternion().setFromRotationMatrix(
-            new T.Matrix4().makeBasis(right, axis, right.clone().cross(axis)),
-          );
-        };
-        const rack = orient(seat.start).slerp(orient(p), a);
-        p.axis = new Vector3(0, 1, 0).applyQuaternion(rack).toArray();
-        p.normal = new Vector3(0, 0, 1).applyQuaternion(rack).toArray();
+        const rack = orient(seat.start,fromQ).slerp(orient(p,toQ), a);
+        p.axis = axis.set(0, 1, 0).applyQuaternion(rack).toArray();
+        p.normal = normal.set(0, 0, 1).applyQuaternion(rack).toArray();
         const mix = (v: any, w: any): any =>
           Array.isArray(v) ? v.map((x, i) => mix(x, w[i])) : w + (v - w) * a;
         for (const key of ['hip', 'grip', 'off', 'foot']) p[key] = mix(p[key], seat.start[key]);
@@ -437,7 +458,16 @@ export function createRallyPose(deferWorld = false) {
           ? new Vector3(plan.x, plan.y, plan.z)
           : new Vector3(ball.sx ?? ball.x, Math.max(0.75, ball.sh ?? ball.h), ball.sz ?? ball.z);
       // Apply a continuous correction based on the keyframe, retaining the swing arc either side.
-      const contact = sample(clip.hit);
+      // Canonical contact depends only on character and clip. Dynamic layers
+      // still sample at full rate (dive speed and mentor combinations).
+      const key = id*64 + k;
+      const fixed = !overlay && !speedLayer;
+      let contact = fixed ? contacts.get(key) : undefined;
+      if (!contact) {
+        const frame = sample(clip.hit);
+        contact = {axis:frame.axis, grip:frame.grip};
+        if (fixed) contacts.set(key,contact);
+      }
       const axis = new Vector3().fromArray(contact.axis).normalize();
       const grip = new Vector3().fromArray(contact.grip);
       const pitch = clamp(((target.y - 0.025) / u - grip.y) / 0.31, -0.65, 0.985);

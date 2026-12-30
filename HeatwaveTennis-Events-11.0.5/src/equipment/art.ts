@@ -25,7 +25,14 @@ function star(p: Paint, x: number, y: number, r: number) {
 
 /** Inventory, player picker and chest rewards share the exact same renderer.
  * The optional source tile is used for full-resolution 512px PNG exports. */
-export function gearIcon(p: Paint, id: number, x: number, y: number, size: number, source?: CanvasImageSource) {
+export function gearIcon(
+  p: Paint,
+  id: number,
+  x: number,
+  y: number,
+  size: number,
+  source?: CanvasImageSource,
+) {
   const g = p.g;
   const tier = gearTier(id),
     row = palettes[tier] || palettes[3];

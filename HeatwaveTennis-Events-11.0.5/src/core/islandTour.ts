@@ -1,4 +1,8 @@
+import { passportFrom, recordRoute, type Passport } from './passport';
 import { m1From, settleM1, starCount, type M1 } from './m1';
+import { advanceVoyage, voyageFrom, type VoyageSave } from './m2Voyage';
+import { arenaFrom, type ArenaSave } from './m3Arena';
+import { commitOffer, localDate, offersFrom, offersLeft, useLoan, validDate, type Offers } from './m4Offers';
 import { grantGear, gearTier, duplicateShards } from '../equipment/gear';
 import type { Match } from './match';
 
@@ -25,7 +29,45 @@ export const gymTitle = (gym: number) => islandNames[gymIsland(gym)] + (gym >= 6
 export const chestTier = (slot: number) => (slot % 10 === 9 ? 3 : slot % 10 === 4 || slot >= 60 ? 2 : 1);
 export const chestBalls = [0, 5, 12, 30];
 // Old boxes keep their original contents and carry no M1 bonus or pity credit.
-export type Chest = { items: number[]; seq?: number; sticker?: number; cup?: 1 | 2; party?: true };
+export const chestWaitMs = [0, 5, 30, 120].map(minutes => minutes * 60_000);
+export type Chest = { items: number[]; readyAt?: number; seq?: number; sticker?: number; cup?: 1 | 2; party?: true };
+export function chestSeconds(box?: Chest, now = Date.now()) {
+  return Math.max(0, Math.ceil(((box?.readyAt ?? 0) - now) / 1000));
+}
+// Keep the tray order for ready chests, then focus the shortest wait.
+// A legacy overflow chest still has to be cleared before the regular tray.
+export function nextChestSlot({ boxes, pending }: Pick<IslandSave,'boxes'|'pending'>, now = Date.now()) {
+  if (pending) return -1;
+  let first = 0, earliest = Infinity;
+  for (let i = 0; i < boxes.length; i++) {
+    const due = boxes[i].readyAt ?? 0;
+    if (due <= now) return i;
+    if (due < earliest) {
+      earliest = due;
+      first = i;
+    }
+  }
+  return first;
+}
+// Prefer the number ready to open, otherwise show occupied slots.
+export function chestBadge({ boxes, pending }: Pick<IslandSave,'boxes'|'pending'>, now = Date.now()) {
+  if (pending) return { count: 1, ready: !chestSeconds(pending, now) };
+  const n = boxes.reduce((total, box) => total + Number(!chestSeconds(box, now)), 0);
+  return { count: n || boxes.length, ready: n > 0 };
+}
+export function chestClock(seconds: number) {
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return (seconds >= 3600 ? Math.floor(seconds / 3600) + ':' : '') +
+    pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60);
+}
+export function skipChestWait(s: Pick<Match, 'islands' | 'saveIsland' | 'mode'>, index: number, box: Chest) {
+  if (s.mode !== 'home' || s.islands.boxes[index] !== box || !chestSeconds(box)) return false;
+  return commitOffer(s, 'skipChest', () => {
+    s.islands.boxes = s.islands.boxes.slice();
+    s.islands.boxes[index] = { ...box, readyAt: 0 };
+    return true;
+  });
+}
 export const partyWins = 3;
 export const partyBalls = 6;
 export const partyPrice = 6;
@@ -45,19 +87,18 @@ export function chestPayout(box: Chest, tier = box.items.length) {
 }
 // Sealed pieces already belong to the player. Don't charge twice for a reserved sticker.
 export function nextChestSticker(save: IslandSave) {
-  return chestStickers.find(
+  return availableChestStickers(save)[0];
+}
+function availableChestStickers(save: IslandSave) {
+  return chestStickers.filter(
     (id) =>
       !save.m1.stickers.includes(id) &&
       save.pending?.sticker !== id &&
       !save.boxes.some((b) => b.sticker === id),
   );
 }
-const silverLimit = 2;
-function localDate(d = new Date()) {
-  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-}
 export function silverRemaining(save: IslandSave, today = localDate()) {
-  return today > save.silverDay ? silverLimit : silverLimit - save.silverUsed;
+  return offersLeft(save, 'silver', today);
 }
 // A sealed box offers one specific rare piece, even after reloading. Other
 // unopened boxes reserve items but cannot count towards a playable three-piece.
@@ -87,7 +128,7 @@ export function upgradeSilverChest(
   promised?: number,
 ) {
   const { boxes, silverDay, silverUsed } = s.islands;
-  const today = localDate();
+  const today = Math.max(localDate(), s.islands.offers.date);
   const remaining = silverRemaining(s.islands, today);
   const box = boxes[index];
   if (
@@ -102,24 +143,22 @@ export function upgradeSilverChest(
   const item = silverPreview(s, box).id;
   if (promised !== undefined && promised !== item) return false;
   const silver = { ...box, items: [...box.items, item] };
+  // Credit elapsed time, keeping already unlocked boxes open.
+  if (chestSeconds(box)) silver.readyAt += chestWaitMs[2] - chestWaitMs[1];
   // 5% original sticker chance + 95% × 10/95 gives this upgraded box the usual 15%.
-  if (silver.sticker === undefined && random() < 10 / 95)
-    silver.sticker = nextChestSticker(s.islands) ?? 60 + Math.floor(random() * 6);
-  boxes[index] = silver;
-  // The daily receipt and its silver chest have a single commit point.
-  s.islands.silverDay = Math.max(today, silverDay);
-  s.islands.silverUsed = silverLimit - remaining + 1;
-  try {
-    if (s.saveIsland()) return true;
-  } catch {
-    // Keep the wood chest available until its replacement is saved.
+  if (silver.sticker === undefined && random() < 10 / 95) {
+    const pool = availableChestStickers(s.islands);
+    silver.sticker = pool.length ? pool[Math.floor(random() * pool.length)] : 60 + Math.floor(random() * 6);
   }
-  boxes[index] = box;
-  s.islands.silverDay = silverDay;
-  s.islands.silverUsed = silverUsed;
-  return false;
+  return commitOffer(s, 'silver', () => {
+    s.islands.boxes = boxes.slice();
+    s.islands.boxes[index] = silver;
+    s.islands.silverDay = today;
+    s.islands.silverUsed = (today === silverDay ? silverUsed : 0) + 1;
+    return true;
+  });
 }
-export function spendShards(s: Pick<Match, 'mode' | 'islands' | 'gear' | 'saveIsland'>, deal: ShardDeal) {
+export function spendShards(s: Pick<Match, 'mode' | 'islands' | 'gear' | 'saveIsland'>, deal: ShardDeal, random = Math.random) {
   if (s.mode !== 'home') return false;
   const m = s.islands.m1,
     price = shardPrice(deal);
@@ -135,6 +174,11 @@ export function spendShards(s: Pick<Match, 'mode' | 'islands' | 'gear' | 'saveIs
   } else if (deal === 'party') {
     if (m.party > 0) return false;
   } else if (!Number.isInteger(deal) || nextChestSticker(s.islands) !== deal) return false;
+  if (typeof deal === 'number') {
+    const pool = availableChestStickers(s.islands);
+    deal = pool[Math.floor(random() * pool.length)];
+    if (deal === undefined) return false;
+  }
   const prev = s.gear.shards;
   s.gear.shards -= price;
   s.islands.m1 =
@@ -154,6 +198,11 @@ export function spendShards(s: Pick<Match, 'mode' | 'islands' | 'gear' | 'saveIs
 }
 export type IslandSave = {
   m1: M1;
+  voyage: VoyageSave;
+  passport: Passport;
+  arena: ArenaSave;
+  offers: Offers;
+  deferredGold: number;
   silverDay: number;
   silverUsed: number;
   cleared: number[];
@@ -174,7 +223,7 @@ function clearedBefore(cleared: number[], gym: number) {
   for (let i = 0; i < gym; i++) if (cleared[i] !== 10) return false;
   return true;
 }
-export function tourFrom(data?: any, oldQuota?: { date?: number; silver?: number }): IslandSave {
+export function tourFrom(data?: any, oldQuota?: { date?: number; silver?: number; opener?: number }): IslandSave {
   const cleared: number[] = [];
   const oldFormat = data?.m1 === undefined && data?.legacy === undefined;
   gyms.forEach((_, i) => {
@@ -207,6 +256,8 @@ export function tourFrom(data?: any, oldQuota?: { date?: number; silver?: number
     m1.chestSeq = Math.max(m1.chestSeq, v.seq);
     // Preserve legacy contents. Only new, explicitly sealed bonuses pay out.
     const box = { ...v };
+    if (!Number.isSafeInteger(box.readyAt) || box.readyAt < 0) delete box.readyAt;
+    else box.readyAt = Math.min(box.readyAt, Date.now() + chestWaitMs[box.items.length]);
     if (box.cup !== 1 && box.cup !== 2) delete box.cup;
     if (box.party !== true) delete box.party;
     return box;
@@ -219,15 +270,20 @@ export function tourFrom(data?: any, oldQuota?: { date?: number; silver?: number
     }
   const day = data?.silverDay ?? oldQuota?.date;
   const used = data?.silverDay == null ? oldQuota?.silver : data.silverUsed;
-  const valid =
-    Number.isSafeInteger(day) &&
-    day >= 20000101 &&
-    day <= 99991231 &&
-    localDate(new Date(Math.floor(day / 10000), (Math.floor(day / 100) % 100) - 1, day % 100)) === day;
+  const valid = validDate(day);
+  const silverDay = valid ? day : 0;
+  const silverUsed = valid && Number.isSafeInteger(used) ? Math.max(0, Math.min(2, used)) : 0;
+  const clearedMask = cleared.reduce((bits, n, gym) => n === 10 ? bits | (1 << gym) : bits, 0);
   return {
     m1,
-    silverDay: valid ? day : 0,
-    silverUsed: valid && Number.isSafeInteger(used) ? Math.max(0, Math.min(silverLimit, used)) : 0,
+    voyage: voyageFrom(data?.voyage),
+    passport: passportFrom(data?.passport),
+    arena: arenaFrom(data?.arena),
+    offers: offersFrom(data?.offers, silverDay, silverUsed, oldQuota),
+    deferredGold: Number.isInteger(data?.deferredGold) && data.deferredGold > 0 && data.deferredGold <= 1023
+      ? data.deferredGold & clearedMask : 0,
+    silverDay,
+    silverUsed,
     cleared,
     losses,
     tried: Array.from({ length: 100 }, (_, i) => Array.isArray(data?.tried) && data.tried[i] === true),
@@ -252,20 +308,20 @@ export function stageInfo(slot: number) {
     rival,
     title: slot === 99 ? '海岛冠军战' : gymTitle(gym) + ' · 第' + (i + 1) + '关',
     event: gyms[gym][i],
-    length:
-      gym === 0 ? [3, 3, 5, 5, 5, 5, 5, 7, 7, 7][i] : i === 9 ? 11 : gym >= 6 || i === 4 || i >= 7 ? 7 : 5,
+    // A deciding point ends even a tied boss fight within five points.
+    length: slot < 4 ? 2 : 3,
     level:
       gym >= 6 ? 2 : island < 2 && i < 4 ? 0 : (island >= 4 && i >= 4) || (island >= 2 && i === 9) ? 2 : 1,
   };
 }
-export function islandConfig(s: IslandSave, slot: number) {
+export function islandConfig(s: IslandSave, slot: number, skipDrop = false) {
   const gym = Math.floor(slot / 10);
   if (
     !Number.isInteger(slot) ||
     slot < 0 ||
     slot >= 100 ||
     s.pending ||
-    s.boxes.length >= 4 ||
+    (s.boxes.length >= 4 && !skipDrop) ||
     !unlocked(s, gym) ||
     slot % 10 > s.cleared[gym]
   )
@@ -313,12 +369,28 @@ export function drop(
   }
   return box;
 }
+// Empty trays get one optional ready-to-open wooden chest. No new pity
+// progress, carry-over gold, cup bonus or celebration charge is consumed.
+export function supplyChest(s: Pick<Match, 'mode' | 'gear' | 'islands' | 'saveIsland'>, day: number) {
+  const { islands } = s;
+  if (s.mode !== 'home' || day !== localDate() || islands.pending || islands.boxes.length) return false;
+  return commitOffer(s, 'supply', () => {
+    const current = islands.cleared.findIndex(n => n < 10);
+    islands.m1 = { ...islands.m1 };
+    islands.boxes = [drop(s, current < 0 ? 9 : current, 1, false)];
+    return true;
+  });
+}
+
 export function finishIsland(s: Match, win: boolean) {
   if (s.islandAward || s.islands.pending || s.activity !== 'island') return;
   const slot = s.activitySlot,
     gym = Math.floor(slot / 10),
     n = slot % 10;
-  if (!islandConfig(s.islands, slot) || !settleM1(s, win)) return;
+  if (!islandConfig(s.islands, slot, s.islandSkipDrop) || !settleM1(s, win)) return;
+  recordRoute(s,win);
+  advanceVoyage(s.islands);
+  useLoan(s);
   if (!win) {
     s.islands.losses[slot]++;
     s.saveIsland();
@@ -326,9 +398,19 @@ export function finishIsland(s: Match, win: boolean) {
   }
   s.islands.losses[slot] = 0;
   const tier = chestTier(slot);
-  const box = drop(s, gym, tier);
-  if (n === s.islands.cleared[gym]) s.islands.m1.pendingScores.push({ slot, hero: s.hero });
+  const first = n === s.islands.cleared[gym];
+  if (first) s.islands.m1.pendingScores.push({ slot, hero: s.hero });
   s.islands.cleared[gym] = Math.max(n + 1, s.islands.cleared[gym]);
+  const bit = 1 << gym;
+  if (s.islands.boxes.length >= 4) {
+    // No loot roll, pity advancement or temporary chest bonus consumption.
+    if (first && tier === 3) s.islands.deferredGold |= bit;
+    s.saveIsland();
+    return;
+  }
+  const box = drop(s, gym, tier, first || !!(s.islands.deferredGold & bit));
+  if (tier === 3) s.islands.deferredGold &= ~bit;
+  box.readyAt = Date.now() + chestWaitMs[tier];
   // Include the first boss chest. Later awards cannot retroactively boost queued boxes.
   const cup = cupLevel(s.islands, gym);
   if (cup) box.cup = cup;
@@ -344,7 +426,7 @@ export function finishIsland(s: Match, win: boolean) {
 export function openIslandChest(s: Match, index: number) {
   if (!['home', 'end'].includes(s.mode) || !Number.isInteger(index) || index < -1 || index > 3) return [];
   const box = index === -1 ? s.islands.pending : s.islands.boxes[index];
-  if (!box) return [];
+  if (!box || chestSeconds(box)) return [];
   const oldGear = s.gear,
     oldM = s.islands.m1;
   s.gear = { ...oldGear, owned: [...oldGear.owned] };

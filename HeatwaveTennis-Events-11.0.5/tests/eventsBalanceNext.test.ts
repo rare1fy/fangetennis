@@ -12,7 +12,17 @@ function court(side: number, hero = 4) {
   g.x = g.ai = 0;
   g.z = g.aiZ = 8;
   g.hits[side] = 2;
-  g.ball = { x: 0, tx: 0, tz: side ? -8 : 8, z: side ? -8 : 8, h: 1.2, speed: 17, finisher: -1, element: -1, to: side };
+  g.ball = {
+    x: 0,
+    tx: 0,
+    tz: side ? -8 : 8,
+    z: side ? -8 : 8,
+    h: 1.2,
+    speed: 17,
+    finisher: -1,
+    element: -1,
+    to: side,
+  };
   return { g, room };
 }
 
@@ -85,3 +95,35 @@ it.each([0, 1])('ice lightning keeps its short bounce in both tiers (seat %i)', 
   }
 });
 
+it.each([0, 1])('ice ultimate ricochets once off the tape before its short landing (seat %i)', (side) => {
+  const { g, room } = court(side, 2);
+  g.eventId = -1;
+  g.energy[side] = 4;
+  g.fire(side, 2, 0.3);
+  const b = g.ball;
+  expect(b.finisher).toBe(2);
+  expect(b.drop).toBe(true);
+  const duration = b.duration,
+    target = [b.tx, b.tz];
+  let peak = 0,
+    contact = 0;
+  for (let i = 0; i < 360 && !b.bounced; i++) {
+    g.time += 1 / 240;
+    g.advance(1 / 240, 0, 0);
+    if (b.sz * b.z > 0) expect(b.clip).toBeFalsy();
+    if (b.clip && !contact) {
+      contact = b.clipAt;
+      expect(b.h).toBeLessThan(1.25);
+      expect(room.state(1).ball.clipX).toBeCloseTo(-b.clipX);
+    }
+    if (contact) {
+      expect(b.clipAt).toBe(contact);
+      peak = Math.max(peak, b.h);
+    }
+  }
+  expect(peak).toBeGreaterThan(1.8);
+  expect(peak).toBeLessThan(2.1);
+  expect(b.bounced).toBe(true);
+  expect([b.tx, b.tz]).toEqual(target);
+  expect(Math.abs(b.touchAge - duration)).toBeLessThan(0.005);
+});

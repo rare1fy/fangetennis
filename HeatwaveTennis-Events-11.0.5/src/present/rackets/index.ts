@@ -14,14 +14,16 @@ type Replacement = {
   skin?: string;
 };
 const kits = new WeakMap<T.Object3D, Replacement>();
-const islandThemes: Record<string, number> = { 'skin-0': 2, 'skin-1': 5, 'skin-2': 0, 'skin-3': 9 };
+const islandThemes: Record<string, number> = { 'skin-0': 2, 'skin-1': 5, 'skin-2': 0, 'skin-3': 9, 'racket-tide': 5 };
 
 // Equipment belongs to the local player. A CPU (including a mirror match)
 // must not inherit the inventory attached to a previous local use of its rig.
 export function activeRacket(state: CourtFrame, side: number) {
   if (side !== 0) return -1;
   const trial = state.islandTrial ? assistSets[Math.floor(state.activitySlot / 10)] : undefined;
-  const id = trial === undefined ? state.gear?.slots[state.hero]?.[0] : 60 + trial * 3;
+  // Settlement can consume the last borrowed game while its final frame still renders.
+  const kit = state.activity === 'island' ? state.islandGear : null;
+  const id = kit?.racket ?? (trial === undefined ? state.gear?.slots[state.hero]?.[0] : 60 + trial * 3);
   return Number.isInteger(id) && id >= 0 && id < 90 && id % 3 === 0 ? id : -1;
 }
 

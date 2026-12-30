@@ -1,4 +1,5 @@
 import type { Paint } from "./paint";
+import { mark } from "./bookArt";
 import { avatarById } from "../core/identity";
 
 const cells = {
@@ -57,16 +58,52 @@ function portrait(
   y: number,
   size: number,
   round: boolean,
+  avatar?: ReturnType<typeof avatarById>,
 ) {
   const g = p.g,
     [sx, sy, w, h] = faces[tile] ?? faces[0];
   g.save();
-  const fill = p.grad(x, y, x, y + size, "#fff6be", colors[tile] ?? colors[0]);
+  const expression = avatar?.expression, ace = avatar?.tier === "王牌";
+  const variant = expression !== undefined && p.art.stickers;
+  const fill = !variant ? p.grad(x, y, x, y + size, "#fff6be", colors[tile] ?? colors[0])
+    : ace ? p.grad(x, y, x, y + size, "#e34a15", "#ffbc22", "#fff783", "#da3f26")
+    : p.grad(x, y, x, y + size, "#2831be", "#3cdfff", "#4c56ff", "#3828b5");
   if (round) p.circle(x + size / 2, y + size / 2, size / 2, fill);
   else p.panel(x, y, size, size, size * 0.18, fill);
   g.clip();
   const span = (size * w) / h;
-  if (p.art.m1faces05)
+  if (variant) {
+    // Separate the three tiers even at thumbnail size. The crest is inset,
+    // leaving the outer edge for the player's equipped cosmetic frame.
+    g.translate(x,y);
+    g.scale(size / 100,size / 100);
+    if (ace) {
+      g.save();
+      g.translate(50,58);
+      g.beginPath();
+      for (let i = 0; i < 14; i++) {
+        g.moveTo(0,0);
+        g.lineTo(90,-8);
+        g.lineTo(90,8);
+        g.rotate(Math.PI / 7);
+      }
+      g.fillStyle="#fff999cc";
+      g.fill();
+      g.restore();
+    } else {
+      for (const offset of [-48,-16,16,48,80]) {
+        p.shape([[offset,0],[offset+11,0],[offset+65,100],[offset+36,75]], "#6ffbff99");
+      }
+    }
+    // This reads the art only, never the draw inventory or match loadout.
+    const cell = 224;
+    g.drawImage(p.art.stickers, (expression % 6) * cell, Math.floor(expression / 6) * cell,
+      cell, cell, 2, 4, 96, 96);
+    const band = ace ? "#9f2303" : "#131269";
+    const light = ace ? "#ffcd35" : "#28e6ff";
+    p.shape([[0,67],[45,100],[0,100]], band, light, 3);
+    mark(p,ace ? 4 : 5,round ? 26 : 19,round ? 77 : 81,ace ? 40 : 39);
+  } else if (p.art.m1faces05)
     g.drawImage(
       p.art.m1faces05,
       sx,
@@ -88,7 +125,8 @@ export function playerFace(
   size: number,
   round = false,
 ) {
-  portrait(p, avatarById(id)?.tile ?? 0, x, y, size, round);
+  const face = avatarById(id);
+  portrait(p, face?.tile ?? 0, x, y, size, round, face);
 }
 export function matchFace(
   p: Paint,

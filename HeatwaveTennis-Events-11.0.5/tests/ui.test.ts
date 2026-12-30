@@ -3,7 +3,7 @@ import { installCast, hasLook } from '../src/present/cast';
 import { looks as roster } from '../tools/roster.mjs';
 import { describe, expect, it } from 'vitest';
 import { Match } from '../src/core/match';
-import { tourFrom } from '../src/core/islandTour';
+import { chestBadge, nextChestSlot, tourFrom } from '../src/core/islandTour';
 import { choices, loadLooks, lookTile, selectedLook, setLook } from '../src/present/looks';
 import { createUI } from '../src/ui';
 
@@ -76,6 +76,14 @@ function harness(edge = 0) {
           break;
         case 'hero':
           game.hero = Number(value);
+          break;
+        case 'special':
+        case 'encounter':
+        case 'revenge':
+          game.beginActivity(cmd, Number(value));
+          break;
+        case 'skipDrop':
+          game.beginActivity('island', Number(value),false,true);
           break;
         case 'island':
           game.beginActivity('island', Number(value));
@@ -174,7 +182,7 @@ describe('Canvas game screens without a document', () => {
     frame();
     game.stat.longest = 9;
     game.stat.perfect = 2;
-    game.score = [2, 1];
+    game.score = [game.target-1, 1];
     game.won(0);
     game.showResult(0);
     frame();
@@ -183,7 +191,8 @@ describe('Canvas game screens without a document', () => {
     expect(text).not.toContain('最长回合');
     const original = JSON.stringify(game.islands);
     tap(771, 1018);
-    expect(text).toEqual(expect.arrayContaining(['比赛详情', '3 : 1', '最长回合', '9 拍', '2 次', '导师融合']));
+    expect(text.join('')).toContain('赤焰熟练度 +27');
+    expect(text).toEqual(expect.arrayContaining(['比赛详情', '2 : 1', '最长回合', '9 拍', '2 次', '导师解锁进度']));
     key('Escape');
     expect(text).not.toContain('比赛详情');
     // The score is also tappable. The panel absorbs clicks, and both close controls work.
@@ -230,37 +239,47 @@ describe('Canvas game screens without a document', () => {
       expect(game.islands.m1.stars[0]).toBe(4);
     }
   });
-  it('claims the highlighted island sticker once, then assigns it to first score', () => {
+  it('claims a draw ticket once and equips only a drawn sticker', () => {
     const { game, ui, tap, key, frame, text } = harness();
     game.islands = tourFrom({ cleared: [2], m1: { stars: [7, 3] } });
     frame();
     expect(text).toContain('可以领取');
-    tap(445, 1270);
+    tap(445, 1310);
     expect(ui.page).toBe('islands');
     expect(text).toContain('星级奖励');
     tap(763, 440);
-    expect(game.islands.m1.stickers).toEqual([66]);
+    expect(game.islands.m1.tickets).toBe(1);
     expect(game.islands.m1.claimed[0]).toBe(1);
     key('Escape');
     tap(763, 440);
     expect(text).toContain('星级奖励');
-    expect(game.islands.m1.stickers).toEqual([66]);
+    expect(game.islands.m1.tickets).toBe(1);
     key('Escape');
     key('Escape');
     expect(ui.page).toBe('base');
-    tap(612, 1054);
-    tap(427, 818);
-    expect(text).toContain('收藏贴纸');
+    tap(612, 1190);
+    expect(game.stickerSlots).toEqual([-1,-1,-1,-1,-1]);
     tap(111, 937);
-    expect(text).toContain('前往冠军商店解锁');
-    tap(111, 1197);
-    expect(text).toContain('开启道馆宝箱有机会获得');
-    tap(810, 819);
-    tap(247, 937);
-    expect(text.join('')).toContain('雷霆岛');
-    tap(111, 937);
-    tap(450, 1505);
-    expect(game.stickerSlots).toEqual([3, 66, 38, 5, 40]);
+    expect(text).toContain('去抽取');
+    tap(220, 1505);
+    frame(500);
+    expect(text).toContain('用券抽取');
+    tap(612, 1490);
+    frame(500);
+    expect(game.islands.m1.tickets).toBe(0);
+    const [id] = game.islands.m1.stickers;
+    expect(id).toBeGreaterThanOrEqual(0);
+    tap(610, 1490);
+    expect(ui.page).toBe('stickers');
+    const cell = id >= 66 ? id - 66 : id % 24;
+    tap(111 + cell % 6 * 135.6, 937 + Math.floor(cell / 6) * 130);
+    tap(220, 1505);
+    frame(500);
+    expect(text).toContain('返回贴纸');
+    tap(204, 1490);
+    expect(ui.page).toBe('stickers');
+    tap(650, 1505);
+    expect(game.stickerSlots).toEqual([-1,id,-1,-1,-1]);
   });
 
   it('previews, buys and equips ice felt with a single charge even on rapid taps', () => {
@@ -293,6 +312,7 @@ describe('Canvas game screens without a document', () => {
   });
   it('navigates the island map without starting matches on drag or locked nodes', () => {
     const { tap,ui,game,text }=harness();
+    game.islands.m1.introSeen = true;
     tap(620,1492);
     expect(ui.page).toBe('islands');
     tap(630,719);
@@ -310,6 +330,7 @@ describe('Canvas game screens without a document', () => {
   });
   it.each([0, 135])('separates lobby swipes, side buttons and the sticker tray at inset %i', (edge) => {
     const { game, tap, text, ui, key } = harness(edge);
+    game.islands.cleared[0] = 3;
     tap(817, 86 - edge);
     expect(ui.page).toBe('settings');
     ui.key('ArrowRight');
@@ -322,7 +343,7 @@ describe('Canvas game screens without a document', () => {
     tap(440, 608);
     expect(ui.page).toBe('pick');
     key('Escape');
-    tap(611, 1050 + edge);
+    tap(611, 1190 + edge);
     const bottom = 1375 + 0.36 * edge;
     tap(100, bottom, 652, bottom);
     expect(text).toContain('2/2');
@@ -343,6 +364,8 @@ describe('Canvas game screens without a document', () => {
     expect(text).toContain('返回海图');
     key('Escape');
     expect(text).not.toContain('返回海图');
+    tap(810, 90 - edge);
+    expect(ui.page).toBe('islands');
     for (const page of ['islands', 'stages']) {
       if (page === 'stages') tap(630, 1470 + edge);
       expect(ui.page).toBe(page);
@@ -410,7 +433,8 @@ describe('Canvas game screens without a document', () => {
   it('offers only the installed looks with touch and keyboard input for each player', () => {
     installCast(readFileSync('src/assets/cast.txt', 'utf8'));
     const { tap, text, key, actions, game, ui } = harness();
-    tap(280, 1054);
+    game.islands.cleared.fill(10,0,4);
+    tap(280, 1190);
     for (let id = 0; id < 6; id++) {
       expect(game.hero).toBe(id);
       expect(text).not.toContain('动物');
@@ -423,10 +447,48 @@ describe('Canvas game screens without a document', () => {
     }
   });
 
+  it('reports only unearned avatar goals and preserves the next step of an old career',()=>{
+    const {game,tap,text,ui}=harness();
+    game.circuit.xp[0]=48;
+    game.circuit.xp[1]=43;
+    tap(809,686);
+    expect(ui.page).toBe('album');
+    expect(text).toContain('熟练度 48/100');
+    expect(text).not.toContain('精英勋章');
+    tap(789,390);
+    expect(text).toEqual(expect.arrayContaining(['精英勋章','还差 52 熟练度']));
+    tap(450,1495);
+    tap(257,1268);
+    expect(text).toContain('熟练度 43/100');
+    tap(451,1163);
+    expect(text).toEqual(expect.arrayContaining(['球员头像','还差 57 熟练度']));
+    tap(450,1495);
+    tap(650,225);
+    expect(text.join('')).toContain('雷影已入队 · 先通关此球场');
+  });
+
+  it('keeps a locked preview off court, then lets the same player join at stage three', () => {
+    const { game,tap,key,text,ui }=harness();
+    tap(280,1190);
+    tap(275,1226);
+    expect(ui.page).toBe('album');
+    expect(text.join('')).toContain('第 3 关');
+    expect(game.hero).toBe(0);
+    key('Escape');
+    game.islands.cleared[0]=3;
+    tap(275,1226);
+    expect(game.hero).toBe(1);
+    expect(ui.page).toBe('pick');
+    key('ArrowRight');
+    expect(game.hero).toBe(1);
+    expect(ui.page).toBe('album');
+  });
+
   it('switches six players, opens every skill, and returns to the page that opened it', () => {
     const { game, tap, key, text, ui } = harness();
     expect(typeof document).toBe('undefined');
-    tap(280, 1054);
+    game.islands.cleared.fill(10,0,4);
+    tap(280, 1190);
     expect(ui.page).toBe('pick');
     tap(849, 1220);
     expect(game.hero).toBe(1);
@@ -468,7 +530,7 @@ describe('Canvas game screens without a document', () => {
     expect(text).not.toContain('技能');
     expect(text).not.toContain('事件');
     expect(text).toContain('贴纸');
-    tap(612, 1054);
+    tap(612, 1190);
     expect(ui.page).toBe('stickers');
     tap(83, 80);
     expect(ui.page).toBe('base');
@@ -476,8 +538,10 @@ describe('Canvas game screens without a document', () => {
 
   it('edits five sticker triggers, discards drafts, and saves only on confirmation', () => {
     const { game, ui, text, tap, key, actions, images } = harness();
+    game.islands.m1.stickers = Array.from({ length: 48 }, (_, i) => i);
+    game.stickerSlots = [3, 0, 38, 5, 40];
     const saved = game.stickerSlots.slice();
-    tap(612, 1054);
+    tap(612, 1190);
     expect(text).toEqual(
       expect.arrayContaining(['我的贴纸', '进入比赛', '首次得分', '赛点', '获胜', '连胜', '确认', '1/2']),
     );
@@ -489,7 +553,7 @@ describe('Canvas game screens without a document', () => {
     expect(ui.page).toBe('base');
     expect(actions).toEqual([]);
     expect(game.stickerSlots).toEqual(saved);
-    tap(612, 1054);
+    tap(612, 1190);
     tap(311, 301);
     tap(246, 937);
     tap(589, 301);
@@ -506,10 +570,10 @@ describe('Canvas game screens without a document', () => {
     key('ArrowLeft');
     tap(111, 937);
     expect(game.stickerSlots).toEqual(saved);
-    tap(450, 1505);
+    tap(650, 1505);
     expect(ui.page).toBe('base');
     expect(actions).toEqual([['stickers', JSON.stringify([1, 47, 36, 6, 0])]]);
-    tap(612, 1054);
+    tap(612, 1190);
     expect(text).toContain('2/2');
     tap(150, 146); // blank corner outside the circular wheel
     tap(111, 937);
@@ -596,11 +660,12 @@ describe('Canvas game screens without a document', () => {
     key('Escape');
     expect(ui.page).toBe('settings');
     key('Escape');
-    tap(630, 1050 + edge);
+    game.islands.m1.stickers = [1];
+    tap(630, 1190 + edge);
     expect(ui.page).toBe('stickers');
     tap(250, 474 - edge * 0.55);
     tap(247, 937 + edge * 0.36);
-    tap(445, 1492 + edge * 0.68);
+    tap(645, 1492 + edge * 0.68);
     expect(game.stickerSlots[2] % 24).toBe(1);
     expect(ui.page).toBe('base');
   });
@@ -774,7 +839,7 @@ describe('Canvas game screens without a document', () => {
 
   it('animates selected artwork but holds it still with reduced motion', () => {
     const { game, tap, frame, images } = harness();
-    tap(280, 1054);
+    tap(280, 1190);
     tap(165, 1475);
     const initial = images.slice();
     frame();
@@ -795,7 +860,11 @@ describe('Canvas game screens without a document', () => {
     court();
     expect(tap(450, 780)).toBe(false);
     game.score = [3, 4];
-    tap(450, 1514);
+    expect(tap(450, 1514)).toBe(false);
+    expect(tap(450, 1514, 150, 923)).toBe(false);
+    expect(game.mode).toBe('play');
+    tap(73, 82);
+    tap(411, 714);
     expect(game.mode).toBe('pause');
     expect(text).toContain('导师席');
     tap(750, 474);
@@ -875,7 +944,7 @@ describe('Canvas game screens without a document', () => {
     expect(ui.page).toBe('base');
   });
 
-  it('validates six digits with leading zeros, copies room links, and keeps online mentor previews live', () => {
+  it('validates six digits with leading zeros, copies room links, and leaves the online mentor meter transparent to steering', () => {
     const { game, tap, text, key, actions, frame, court } = harness();
     tap(185, 1500);
     tap(451, 1280);
@@ -899,10 +968,9 @@ describe('Canvas game screens without a document', () => {
     game.net = true;
     game.play();
     court();
-    tap(450, 1514);
+    expect(tap(450, 1514)).toBe(false);
     expect(game.mode).toBe('play');
-    expect(text).toContain('联机对战仍在继续');
-    key('Escape');
+    expect(text).not.toContain('导师席');
     expect(tap(450, 780)).toBe(false);
     tap(73, 82);
     expect(game.mode).toBe('play');
@@ -1071,7 +1139,7 @@ it('opens the island collection when all rewards have been claimed',()=>{
  game.islands=tourFrom({cleared:Array(10).fill(10),m1:{stars:Array(100).fill(7),claimed:Array(10).fill(63),firstPick:[true]}});
  frame();
  expect(text).toContain('查看收藏');
- tap(514,1268);frame(650);
+ tap(717,1310);frame(650);
  expect(ui.page).toBe('shop');
  expect(text).toContain('已收藏');
 });
@@ -1084,4 +1152,450 @@ it('offers the master reward on earning the final skill star even after a loss',
  expect(text).toContain('满星奖励');
  tap(614,1498);frame(1700);expect(ui.page).toBe('islands');
  expect(text).not.toContain('进入道馆');
+});
+
+it.each([0,135])('offers a skippable story before the first challenge at inset %i', edge => {
+  const { game, ui, tap, key, text } = harness(edge);
+  tap(631,1478+edge);
+  expect(text).toContain('免费的午餐？');
+  expect(game.islands.m1.introSeen).toBe(false);
+  if (!edge) {
+    tap(438,1490);
+    expect(text).toContain('你把大拇指挪开。');
+    key('Enter'); key(' ');
+    expect(text.join('')).toContain('自动回击');
+    tap(440,1488);
+  } else tap(765,88-edge);
+  expect(ui.page).toBe('stages');
+  expect(tourFrom(game.islands).m1.introSeen).toBe(true);
+  expect(game.islands.m1.stickers).toEqual([]);
+  key('Escape'); key('Escape');
+  tap(631,1478+edge);
+  expect(text).toContain('进入道馆');
+  expect(text).not.toContain('免费的午餐？');
+});
+
+it('closes the opened box before leaving the chest tray, including pending and last box', () => {
+  const { game, ui, tap, key, text, frame } = harness();
+  game.motionOK = false;
+  game.islands.pending = { items: [1] };
+  game.islands.boxes = [{ items: [0], seq: 1, readyAt: Date.now()+120000 }, {items:[3,4]}];
+  tap(790,504);
+  expect(ui.page).toBe('boxes');
+  tap(442,1492); frame(3000);
+  expect(game.islands.pending).toBeNull();
+  tap(224,1490);
+  expect(ui.page).toBe('boxes');
+  expect(text).toContain('立即开启');
+  tap(617,1490); frame(3000);
+  expect(game.islands.boxes).toHaveLength(1);
+  key('Escape');
+  expect(ui.page).toBe('boxes');
+  expect(text).not.toContain('立即开启');
+  game.islands.boxes[0].readyAt=0;
+  frame();
+  tap(617,1490); frame(3000); key('Escape');
+  expect(text).toContain('暂无宝箱');
+  key('Escape');
+  expect(ui.page).toBe('base');
+});
+
+it.each([0,135])('runs a sea encounter while the main tour is full at inset %i', edge => {
+  const { game, ui, tap, frame, text, key } = harness(edge);
+  game.islands = tourFrom({ cleared:[10,10,10,10,10], boxes: Array.from({length:4},()=>({items:[1]})),
+    voyage:{day:Math.floor((Date.now()+28800000)/86400000),count:1,open:true,paid:0,remaining:3} });
+  tap(640,1478+edge);
+  expect(text).toContain('奇遇');
+  tap(380,1490+edge);
+  expect(text).toContain('海上挑战');
+  tap(723,229-edge);
+  expect(text.join('')).toContain('的战书');
+  tap(172,225-edge);
+  expect(text.join('')).toContain('今日首胜');
+  tap(430,228-edge);
+  tap(550,1480+edge*.82);
+  expect(game.activity).toBe('encounter');
+  expect(game.mode).toBe('play');
+  game.score = [game.target-1,0];
+  game.won(0); game.showResult(0);frame(); frame(3000);
+  expect(game.islands.m1.balls).toBe(8);
+  expect(text).toContain('返回海图');
+  key('Escape');
+  expect(ui.page).toBe('islands');
+  expect(text).toContain('进入道馆');
+  tap(380,1490+edge);
+  expect(text).toContain('海上挑战');
+  key('Escape');
+  expect(text).toContain('进入道馆');
+  expect(game.islands.boxes).toHaveLength(4);
+});
+
+it.each([0,135])('keeps a full tray intact through a two-tap advance, still requiring opt-out at %i',edge=>{
+ const {game,ui,frame,tap,text}=harness(edge);
+ game.islands=tourFrom({cleared:[3],boxes:[{items:[1]},{items:[2]},{items:[0]}]});
+ game.beginActivity('island',3); frame();
+ game.score=[game.target-1,1]; game.won(0);game.showResult(0);frame();frame(1800);
+ expect(text).toContain('下一关');
+ const tray=JSON.stringify(game.islands.boxes);
+ tap(609,1491+edge*.76);frame();
+ expect(ui.page).toBe('stages');
+ expect(text).toContain('不掉箱继续');
+ expect(text.join('')).toContain('白银宝箱');
+ tap(608,1114);
+ expect(game.mode).toBe('home');
+ frame(300);tap(608,1114);
+ expect([game.mode,game.activitySlot,game.islandSkipDrop]).toEqual(['play',4,true]);
+ expect(JSON.stringify(game.islands.boxes)).toBe(tray);
+});
+
+it.each([0,135])('distinguishes a missed return mission from stars and leads back to the main tour at %i',edge=>{
+ const {game,ui,frame,tap,text}=harness(edge);
+ game.islands=tourFrom({cleared:[10,2]});
+ game.hero=2;
+ game.beginActivity('island',6); frame();
+ const win=(perfect:number)=>{
+   game.stat.perfect=perfect;
+   game.score=[game.target-1,1];game.won(0);game.showResult(0);frame();frame(1890);
+ };
+ win(0);
+ expect(text.join('')).toContain('本场还差 1 次精准回击');
+ expect(text).toContain('再试回访');
+ tap(615,1491+edge*.76);
+ expect([game.mode,game.activitySlot,game.islands.m1.stamps]).toEqual(['play',6,0]);
+ win(2);
+ expect(text).toContain('回到主线');
+ expect(game.islands.m1.stamps).toBe(2);
+ tap(616,1491+edge*.76);frame(800);
+ expect(ui.page).toBe('stages');
+ expect(text.join('')).toContain('第3关');
+ tap(529,1470+edge*.78);
+ expect([game.mode,game.activitySlot]).toEqual(['play',12]);
+});
+
+it.each([0,135])('takes the full-tray shortcut to the chest screen and preserves the intended stage at %i',edge=>{
+ const {game,ui,frame,tap,text,key}=harness(edge);
+ game.islands=tourFrom({cleared:[3],boxes:[{items:[0]},{items:[1]},{items:[2]}]});
+ game.beginActivity('island',3);frame();
+ game.score=[game.target-1,0];game.won(0);game.showResult(0);frame();frame(1700);
+ const before=JSON.stringify(game.islands.boxes);
+ tap(634,1490+edge*.76);frame(600);
+ expect(text).toContain('3 箱可开 · 去开箱');
+ tap(461,844);frame(630);
+ expect(ui.page).toBe('boxes');
+ key('Escape');frame(770);
+ expect(ui.page).toBe('stages');
+ expect(text.join('')).toContain('第5关');
+ expect(text).not.toContain('不掉箱继续');
+ expect(JSON.stringify(game.islands.boxes)).toBe(before);
+});
+
+it('previews an unearned stamp even when all three ordinary stars are already lit',()=>{
+ const {game,frame,text}=harness();
+ game.islands=tourFrom({cleared:[10,10,10,10],m1:{stars:Array(40).fill(7)}});
+ game.hero=5;
+ game.beginActivity('island',38);game.delay=3.4;frame();
+ expect(text).toContain('星夜逆风 · 星璃回访');
+ expect(text.join('')).toContain('接风球 1 次');
+ expect(text).not.toContain('已达成三星');
+ game.islands.m1.stamps=16;frame();
+ expect(text).toContain('已达成三星');
+ expect(text.join('')).toContain('挡住第一拍');
+});
+
+it.each([0,135])('keeps the selected gym when returning from collectible prizes at inset %i',edge=>{
+ const {game,ui,frame,tap,key,text}=harness(edge);
+ const stars=Array(100).fill(7);stars[82]=5;stars[87]=5;
+ const claimed=Array(10).fill(63);claimed[8]=27;
+ game.islands=tourFrom({cleared:Array(10).fill(10),m1:{stars,claimed,firstPick:[true]}});
+ frame(900);
+ expect(text).toContain('再集 2 星 · 黄金椰子');
+ tap(445,340-edge*.55);frame(600);
+ expect(ui.page).toBe('islands');
+ expect(text).toContain('精英');
+ tap(235,1020);frame(500);
+ expect(text).toContain('返回奖杯');
+ expect(text).toContain('去第3关补星');
+ tap(754,775-edge*.14);frame(1000);
+ expect(game.islands.m1.balls).toBe(30);
+ tap(450,1465+edge*.77);frame(600);
+ tap(210,1475+edge);frame(600);
+ expect(text).toContain('精英');
+ key('Escape');frame(800);
+ key('Escape');frame(800);
+ expect(ui.page).toBe('base');
+ tap(619,1480+edge);frame(750);
+ expect(text).toContain('第3关补星');
+ tap(646,1480+edge);frame(600);
+ tap(450,1476+edge);
+ expect([game.mode,game.activitySlot]).toEqual(['play',82]);
+});
+
+it.each([false,true])('rechecks the unearned technique before a postgame replay, perfect = %s',perfect=>{
+ const {game,ui,frame,tap,text}=harness();
+ const stars=Array(100).fill(7);
+ for(const i of [0,82,87])stars[i]=5;
+ game.islands=tourFrom({cleared:Array(10).fill(10),m1:{stars}});
+ game.beginActivity('island',82);frame();
+ game.score=[game.target-1,1];game.stat.perfect=perfect?2:1;
+ game.won(0);game.showResult(0);frame();frame(1850);
+ expect(text).toContain(perfect?'去第8关补星':'再试补星');
+ if(!perfect)expect(text).toContain('精准回击 1 / 2 次');
+ tap(619,1494);frame(740);
+ expect(ui.page).toBe('stages');
+ expect(text).toContain('补星挑战');
+ tap(450,1475);
+ expect([game.mode,game.activitySlot]).toEqual(['play',perfect?87:82]);
+});
+it('links a rematch at 300 stars back to the grand cup and never grants it twice',()=>{
+ const {game,ui,frame,tap,text}=harness();
+ game.islands=tourFrom({cleared:Array(10).fill(10),m1:{stars:Array(100).fill(7),claimed:Array(10).fill(63),firstPick:[true]}});
+ game.beginActivity('island',99);frame();
+ game.score=[game.target-1,2];game.won(0);game.showResult(0);frame();frame(1820);
+ expect(text).toContain('查看金杯');
+ const balls=game.islands.m1.balls;
+ tap(619,1494);frame(770);
+ expect(ui.page).toBe('islands');
+ expect(text).toContain('巡回赛金杯 · 300 星');
+ expect(game.islands.m1.balls).toBe(balls);
+});
+
+it.each([0, 135])('keeps onward progress separate from banked prizes at inset %i', edge => {
+  const { game, ui, tap, key, text, frame } = harness(edge);
+  game.islands = tourFrom({ cleared: [10, 3], m1: { stars: Array(13).fill(7), firstPick: [true] } });
+  frame();
+  expect(text).toEqual(expect.arrayContaining(['雷霆岛', '3/10', '9/30', '熔岩岛可领']));
+  tap(454, 1305 + edge);
+  expect(text).toEqual(expect.arrayContaining(['雷霆岛', '星级奖励', '返回大厅']));
+  key('Escape');
+  expect(ui.page).toBe('base');
+  tap(721, 1305 + edge);
+  expect(text).toEqual(expect.arrayContaining(['熔岩岛', '星级奖励', '返回大厅']));
+  tap(744, 439 - edge * 0.7);
+  key('Escape');
+  tap(462, 1470 + edge);
+  expect(ui.page).toBe('base');
+  expect(game.islands.m1.tickets).toBe(1);
+  expect(game.islands.m1.claimed.slice(0, 2)).toEqual([1,0]);
+  expect(game.islands.m1.stickers).toEqual([]);
+  expect(text).toEqual(expect.arrayContaining(['雷霆岛', '熔岩岛可领']));
+});
+it.each([0, 135])('opens the current gym and chest tray independently at inset %i', edge => {
+  const { game, ui, tap, key, frame, text } = harness(edge);
+  game.islands = tourFrom({ cleared: [10, 1], m1: { stars: Array(11).fill(7), firstPick: [true], claimed: [63] } });
+  game.islands.boxes = [1,2,3,4].map(seq=>({seq,items:[0],readyAt:Date.now()+120000}));
+  frame();
+  expect(text).toContain('宝箱栏已满');
+  tap(469, 1305 + edge);
+  expect(text).toContain('雷霆岛');
+  key('Escape');
+  tap(710, 1300 + edge);
+  expect(ui.page).toBe('boxes');
+  expect(game.islands.boxes).toHaveLength(4);
+});
+it('counts only chests ready now in both lobby and map alerts', () => {
+  const save=tourFrom({});
+  save.boxes=[10,20,30,40].map(readyAt=>({readyAt,items:[0]}));
+  expect(chestBadge(save,9)).toEqual({count:4,ready:false});
+  expect(chestBadge(save,10)).toEqual({count:1,ready:true});
+  expect(chestBadge(save,30)).toEqual({count:3,ready:true});
+  save.pending={items:[0]};
+  expect(chestBadge(save,30)).toEqual({count:1,ready:true});
+});
+
+it('preselects the countdown shown in the lobby without reordering the tray', () => {
+  const save = tourFrom({});
+  expect(nextChestSlot(save, 0)).toBe(0);
+  save.boxes = [200,40,20,100].map(readyAt=>({readyAt,items:[0]}));
+  expect(nextChestSlot(save, 0)).toBe(2);
+  expect(nextChestSlot(save, 20)).toBe(2);
+  expect(nextChestSlot(save, 40)).toBe(1);
+  expect(nextChestSlot(save, 200)).toBe(0);
+  expect(save.boxes.map(b=>b.readyAt)).toEqual([200,40,20,100]);
+  save.pending={items:[0]};
+  expect(nextChestSlot(save, 300)).toBe(-1);
+});
+
+it.each([0,135])('previews the actual next challenge through a full tray and credits its fallback at inset %i', edge => {
+  for (const opportunities of [0, 2]) {
+    const { game, frame, tap, text, key } = harness(edge);
+    game.islands = tourFrom({ cleared: [10,2], boxes:[0,1,2,3].map(id=>({items:[id]})) });
+    key('Enter'); key('Enter'); key('Enter'); frame(600);
+    expect(text).toEqual(expect.arrayContaining(['第3关 · 弹起就冲','摘星 · 穿过黄带 ×1','不掉箱继续']));
+    const tray = JSON.stringify(game.islands.boxes);
+    tap(606,1115);
+    expect(game.activitySlot).toBe(12);
+    game.court!.opportunities = opportunities;
+    game.court!.successes = 0;
+    game.stat.perfect = 5;
+    game.score = [game.target - 1,0];
+    game.won(0);game.showResult(0);frame();frame(1840);
+    expect(text.includes('补星 · 穿过黄带 0/1')).toBe(opportunities > 0);
+    expect(game.islands.m1.stars[12]).toBe(opportunities > 0 ? 3 : 7);
+    expect(JSON.stringify(game.islands.boxes)).toBe(tray);
+    tap(635,1490+edge*.76);frame(540);
+    expect(text).toContain('第4关 · 全场起立');
+    expect(text).toContain('第四拍起普通球提速');
+  }
+});
+it.each([0,135])('shows an upcoming teammate only if the boss can actually unlock them at inset %i', edge => {
+  const { game, frame, key, text } = harness(edge);
+  game.islands = tourFrom({ cleared: [10,9], boxes:[0,1,2,3].map(id=>({items:[id]})) });
+  key('Enter'); key('Enter'); key('Enter'); frame(600);
+  expect(text).toContain('赢球后风铃入队 · 3 分制');
+  expect(text.join('')).toContain('史诗保底顺延');
+  game.circuit.xp[3] = 5;
+  frame();
+  expect(text.join('')).not.toContain('风铃入队');
+  expect(text.join('')).toContain('对手 雷影');
+  expect(game.islands.boxes).toHaveLength(4);
+});
+
+it.each([0,135])('previews the exact missing court from prizes without spending or skipping at inset %i',edge=>{
+ const {game,ui,frame,tap,text}=harness(edge);
+ const stars=Array(20).fill(7);stars[12]=3;
+ game.islands=tourFrom({cleared:[10,10],deferredGold:2,m1:{stars,firstPick:[true],introSeen:true}});
+ frame(900);
+ tap(620,1480+edge);frame(700);
+ tap(120,205-edge);frame(700);
+ tap(620,515);frame(600);
+ expect(text).toContain('返回奖杯');
+ expect(text).toContain('去第3关补星');
+ tap(656,1470+edge);frame(600);
+ expect(ui.page).toBe('stages');
+ expect(game.mode).toBe('home');
+ expect(text).toContain('补星挑战');
+ expect(text.join('')).toContain('穿过黄带');
+ expect(game.islands.m1.claimed[1]).toBe(0);
+ expect(game.islands.deferredGold).toBe(2);
+ tap(451,1482+edge);
+ expect([game.mode,game.activitySlot]).toEqual(['play',12]);
+});
+
+it.each([false,true])('equips the master appearance only if selected, equip = %s',equip=>{
+ const {game,frame,tap,text}=harness();
+ game.islands=tourFrom({cleared:[10],m1:{stars:[3,...Array(9).fill(7)]}});
+ game.beginActivity('island',0);frame();game.score=[1,2];game.stat.perfect=2;
+ game.won(1);game.showResult(1);frame();frame(1800);
+ game.islands.offers.loan = {hero:game.hero,id:87,left:2};
+ tap(614,1498);frame(1700);
+ expect(text).toContain('开箱加成翻倍 · 换外观保留试用属性');
+ expect(text).toContain('仅领取');
+ expect(text).toContain('领取并使用');
+ tap(equip?634:182,1491);frame(600);
+ expect(game.islands.m1.owned).toContain('skin-0');
+ expect(game.islands.offers.loan).toEqual({hero:game.hero,id:87,left:2});
+ expect(game.islands.m1.wear.racket).toBe(equip?'skin-0':undefined);
+ expect(game.islands.m1.claimed[0]).toBe(32);
+ expect(text.join('')).not.toContain('关补星');
+});
+
+it('rolls ownership, wear and the prize flag back together when saving an equip fails',()=>{
+ const {game}=harness();
+ game.islands=tourFrom({cleared:[10,10],m1:{stars:Array(20).fill(7)}});
+ const old=game.islands.m1;
+ game.saveIsland=()=>false;
+ expect(game.claimPrize(1,30,undefined,true)).toBe(false);
+ expect(game.islands.m1).toBe(old);
+ expect(old.owned).not.toContain('skin-4');
+ expect(old.wear.boat).toBeUndefined();
+ expect(old.claimed[1]).toBe(0);
+});
+
+it.each([0,135])('offers the next stamp after a visit and previews its rules before selecting a new player at inset %i',edge=>{
+ const {game,ui,frame,tap,text}=harness(edge);
+ game.islands=tourFrom({cleared:[10,10],m1:{introSeen:true,stamps:4}});
+ game.hero=3;
+ frame(900);
+ tap(813,688-edge*.52);frame(600);
+ tap(450,502-edge*.39);frame(600);
+ expect(text).toContain('再战本关');
+ expect(text).toContain('下一枚 · 雷影');
+ tap(640,1492+edge*.78);
+ tap(640,1492+edge*.78);
+ expect(game.hero).toBe(3);
+ expect(ui.page).toBe('album');
+ expect(text).toContain('拿下比赛');
+ frame(380);
+ tap(640,1492+edge*.78);frame(600);
+ expect(game.hero).toBe(1);
+ expect(ui.page).toBe('stages');
+ expect(game.mode).toBe('home');
+ expect(game.islands.m1.stamps).toBe(4);
+});
+
+it('shows recruitment for the next locked stamp and ends the chain at five',()=>{
+ const {game,ui,frame,tap,text}=harness();
+ game.islands=tourFrom({cleared:[10,10],m1:{introSeen:true,stamps:7}});
+ game.hero=3;frame(900);
+ tap(813,688);frame(600);
+ tap(650,225);frame(600);
+ tap(450,502);frame(600);
+ expect(text).toContain('下一枚 · 夜瞳');
+ tap(640,1492);frame(600);
+ expect(text).toContain('查看入队条件');
+ expect(game.hero).toBe(3);
+ expect(ui.page).toBe('album');
+ game.islands=tourFrom({cleared:[10,10,10,10],m1:{introSeen:true,stamps:31}});
+ frame(600);
+ expect(text).toContain('印章已集齐 · 可自由重赛');
+ expect(text.join('')).not.toContain('下一枚');
+ expect(text).toContain('回到主线');
+ tap(181,1492);frame(600);
+ expect(ui.page).toBe('stages');
+ expect(game.hero).toBe(4);
+});
+
+for (const full of [false,true]) it.each([false,true])(
+ 'previews missing stars within a conquered gym before tour completion, full='+full+', success=%s',hit=>{
+   const {game,frame,tap,text,ui}=harness();
+   const stars=Array(30).fill(7);stars[24]=stars[28]=3;
+   game.islands=tourFrom({cleared:[10,10,10],deferredGold:4,m1:{stars,firstPick:[true]},boxes:full?[1,2,3,4].map(seq=>({seq,items:[seq]})):[]});
+   game.beginActivity('island',24,false,full);frame();
+   game.court.opportunities=4;game.court.successes=hit?1:0;
+   game.score=[game.target-1,0];game.won(0);game.showResult(0);frame();frame(1900);
+   expect(text).toContain(hit?'去第9关补星':'再试补星');
+   if(!hit)expect(text.filter(v=>v.includes('避冰回击 0/1'))).toHaveLength(1);
+   tap(635,1490);frame(760);
+   expect(ui.page).toBe('stages');
+   expect(game.mode).toBe('home');
+   expect(text).toContain('补星挑战');
+   expect(game.islands.deferredGold).toBe(4);
+   tap(451,1480);frame(660);
+   if(full){
+     expect(text).toContain('宝箱已满');
+     tap(610,1110);
+   }
+   expect([game.mode,game.activitySlot]).toEqual(['play',hit?28:24]);
+ });
+
+it.each([0,135])('explains the unlock and reunion courts separately and resumes the real story at inset %i',edge=>{
+ const {game,ui,frame,tap,text}=harness(edge);
+ game.islands=tourFrom({cleared:[10,10,10,4],m1:{introSeen:true,stamps:15}});
+ game.hero=4;frame(900);
+ tap(814,688-edge*.52);frame(600);
+ tap(650,225-edge);frame(600);
+ expect(text).toContain('入队后回访 · 风铃岛第 9 关');
+ expect(text).toContain('先赢风铃岛第 10 关，让星璃入队');
+ expect(text).toContain('印章 4/5 · 再集 1 枚得海王球拍');
+ tap(646,1493+edge*.78);frame(550);
+ expect(ui.page).toBe('stages');
+ expect(game.hero).toBe(4);
+ tap(450,1480+edge);
+ expect([game.mode,game.activitySlot]).toEqual(['play',34]);
+});
+
+it('offers a return to story after the fifth stamp and free replay after the tour ends',()=>{
+ const {game,ui,frame,tap,text}=harness();
+ game.islands=tourFrom({cleared:[10,10,10,10],m1:{introSeen:true,stamps:31}});
+ game.hero=5;frame(900);
+ tap(814,688);frame(600);tap(650,225);frame(600);tap(760,500);frame(500);
+ expect(text).toContain('回到主线');
+ expect(text).toContain('再战本关');
+ game.islands=tourFrom({cleared:Array(10).fill(10),m1:{introSeen:true,stamps:31}});
+ frame(500);
+ expect(text).not.toContain('回到主线');
+ tap(640,1490);frame(600);
+ expect(ui.page).toBe('stages');
+ tap(450,1480);
+ expect(game.activitySlot).toBe(38);
 });

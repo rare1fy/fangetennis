@@ -14,8 +14,8 @@ export function createRibbons(
   // Keep distance along the path independent of the display refresh rate.
   function samplePath(fake: boolean | 2, points: T.Vector3[], limit: number) {
     const state = getFrame();
-    let x = fake === 2 ? 5 : fake ? 3 : 0,
-      length = 0;
+    const x = fake === 2 ? 5 : fake ? 3 : 0;
+    let length = 0, count = 1;
     const end = new V(),
       start = new V();
     let j = 0;
@@ -27,7 +27,9 @@ export function createRibbons(
           ? (state.trail[i][6] ?? state.trail[i][1])
           : state.trail[i][1],
       );
-    for (let i = 1; i < state.trail.length; i++) {
+    for (let i = 1; i < state.trail.length && length < limit; i++) {
+      if (state.ball.bounced && state.trail[i][4] < state.lastDrop) break;
+      count++;
       read(i - 1, start);
       read(i, end);
       length += start.distanceTo(end);
@@ -35,7 +37,7 @@ export function createRibbons(
     length = Math.min(limit, length);
     if (length < 0.045) return 0;
     let dist = 0;
-    for (let i = 1; i < state.trail.length && j < 32; i++) {
+    for (let i = 1; i < count && j < 32; i++) {
       read(i - 1, start);
       read(i, end);
       const delta = start.distanceTo(end);
@@ -172,6 +174,9 @@ export function createRibbons(
       new T.MeshBasicMaterial({ transparent: true, depthWrite: false }),
       80,
     );
+    // Avoid compiling a new shader during the first elemental return.
+    sparks.instanceColor = new T.InstancedBufferAttribute(new Float32Array(sparks.count * 3), 3)
+      .setUsage(T.DynamicDrawUsage);
     sparks.frustumCulled = false;
     scene.add(sparks);
     const ember = new T.Color(),
@@ -325,19 +330,11 @@ void main(){
       // Ordinary shots use only the equipped look drawn by shotTrail. Keep
       // these WebGL ribbons for powers and decoys, never a default streak.
       if (!state.ball.split && !hot && kind < 0) return;
-      const n = samplePath(
-        fake,
-        path,
-        state.time - state.ball.flashAt < 0.15
-          ? 6.8
-          : hot
-            ? 5.6
-            : state.ball.special
-              ? 3.5
-              : state.turns >= 4
-                ? 3.3
-                : 2.9,
-      );
+      // Keep a longer silhouette on finishers, with identical lengths for
+      // all decoys. Never span the bounce back to the incoming trajectory.
+      const reach = state.time - state.ball.flashAt < 0.15 ? 4.4
+        : hot ? 3.8 : state.ball.special ? 2.55 : state.turns >= 4 ? 2.35 : 2.1;
+      const n = samplePath(fake, path, state.ball.bounced ? reach * 0.68 : reach);
       if (n < 2) return;
       mesh.visible = true;
       // Keep the narrow electric core and sparks. Skip the wide glow on ordinary bolt shots.

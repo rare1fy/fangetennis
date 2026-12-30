@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { Match } from '../src/core/match';
+import { progress } from '../src/core/flight';
 import { footwork } from '../src/core/data';
 
 const ids = [0, 1, 2, 3, 4, 5];
@@ -91,4 +92,31 @@ it('all six players can chase an ordinary wide serve after a 200 ms read without
       expect(game.dive[0]).toBeLessThan(0);
     }
   }
+});
+
+
+it('protects every skill from a crawling release or airborne braking', () => {
+  for (let skill = 0; skill <= 35; ++skill) {
+    let last = 0, speed = .86;
+    for (let frame = 1; frame <= 100; ++frame) {
+      const next = progress(frame / 100, skill);
+      const step = (next - last) * 100;
+      expect(step).toBeGreaterThanOrEqual(speed - 1e-9);
+      last = next;
+      speed = step;
+    }
+    expect(last).toBeCloseTo(1, 8);
+  }
+});
+
+it.each([-4,4])('bows a cross-court drive without moving the advertised bounce at x=%d', x => {
+  const g = solo(0, x);
+  const b = g.ball;
+  Object.assign(b, { element: -1, skill: -1, finisher: -1, sx: 0 });
+  for (let i = 0; i < 24; i++) g.frame(1/60, 0, 0);
+  expect(Math.abs(b.x - x / 2)).toBeGreaterThan(.5);
+  for (let i = 0; i < 26 && !b.bounced; i++) g.frame(1/60, 0, 0);
+  expect(b.bounced).toBe(true);
+  expect(b.x).toBeCloseTo(x, 7);
+  expect(b.z).toBeCloseTo(9, 7);
 });

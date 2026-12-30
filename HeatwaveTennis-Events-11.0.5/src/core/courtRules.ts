@@ -23,6 +23,18 @@ export function vortexWind(time: number) {
   return (gust < 0 ? -1 : 1) * (1.72 + 0.48 * Math.abs(gust));
 }
 
+// Ease the lateral displacement at both ends. Near the sideline spend the
+// remaining room progressively, avoiding a hard stop against the x limit.
+export function windPosition(x: number, r: number, strength: number, vortex: boolean) {
+  const a = Math.PI * r;
+  const offset = strength * Math.sin(a) ** 2 * (vortex ? .82 - 1.62 * Math.cos(a) : 1);
+  const side = Math.sign(offset), room = 7.65 - side * x;
+  if (room <= 0) return side * 7.65;
+  const bend = Math.abs(offset) - .45 * room;
+  if (bend <= 0) return Math.min(7.65, Math.max(-7.65, x + offset));
+  return x + side * (.45 * room + bend / (1 + bend / (.55 * room)));
+}
+
 // Leave at least 0.30 s before the ordinary landing, reveal earlier on fast shots.
 // Suppress the bird while a skill already hides or duplicates the ball.
 export function gullSpan(p: Ball) {

@@ -1,3 +1,4 @@
+import { openWhenReady } from './chestClock';
 import { expect, it } from 'vitest';
 import { Match } from '../src/core/match';
 import { rollSoloSeason, soloRank, soloSeasonMs, soloTier, soloTiers, settleSolo } from '../src/core/progress';
@@ -156,7 +157,7 @@ it('awards island score only on a verified advance, once across heroes and reloa
   ]) {
     const game = new Match(store);
     game.home();
-    while (game.islands.boxes.length) game.takeChest(0);
+    while (game.islands.boxes.length) openWhenReady(game, 0);
     game.islands.cleared[0] = slot;
     game.hero = 0;
     const start = game.rank10();

@@ -15,6 +15,7 @@ function storage() {
 function game() {
   const g = new Match(storage());
   g.stickerSlots = [43, 28, 12, 36, 17];
+  g.islands.m1.stickers = g.stickerSlots.slice();
   g.play();
   return g;
 }
@@ -99,6 +100,7 @@ it('orders win then streak on consecutive matches and persists the loss reset', 
   finish(g, 0);
   expect(g.stickerWins).toBe(1);
   expect(g.stickerBubbles.map((b) => b.slot)).toEqual([3]);
+  g.islands.m1.stickers = g.stickerSlots.slice();
   g.play();
   finish(g, 0);
   expect(g.stickerWins).toBe(2);
@@ -109,6 +111,7 @@ it('orders win then streak on consecutive matches and persists the loss reset', 
   g.stickerSequence.tick(g, 2);
   expect(visible(g)).toEqual([]);
   expect(new Match(g.store).stickerWins).toBe(2);
+  g.islands.m1.stickers = g.stickerSlots.slice();
   g.play();
   finish(g, 1);
   expect(new Match(g.store).stickerWins).toBe(0);
@@ -124,7 +127,7 @@ it('does not double count a room result on reconnect or repeated final packets',
   guest.receiveLan(room.state(1), state);
   guest.receiveLan(room.state(1), state);
   expect(guest.stickerWins).toBe(1);
-  expect(guest.stickerBubbles.map((b) => b.slot)).toEqual([3]);
+  expect(guest.stickerBubbles).toEqual([]);
 });
 
 it('suppresses opponent reactions without suppressing a loss or replaying hidden events', () => {
@@ -163,6 +166,8 @@ it('saves all five slots, streak and privacy, and rejects corrupted or out-of-ra
   const disk = storage();
   const original = new Match(disk);
   original.stickerSlots = [0, 47, 2, 2, 39];
+  original.islands.m1.stickers = [0, 47, 2, 39];
+  original.saveIsland();
   original.stickerWins = 6;
   original.hideRivalStickers = true;
   saveStickers(original);
@@ -176,8 +181,8 @@ it('saves all five slots, streak and privacy, and rejects corrupted or out-of-ra
     {},
     [],
     Array(5),
-    [0, 1, 2, 3, 48],
-    [1, 1, 1, -1, 1],
+    [0, 1, 2, 3, 81],
+    [1, 1, 1, -2, 1],
     [0, '3', 4, 5, 7],
     [0, 1, 1, 2, 3.5],
   ]) {

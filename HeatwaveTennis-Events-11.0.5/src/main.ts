@@ -1,4 +1,5 @@
-import {setupRewards,sponsor} from './platform/rewarded';
+import {setupRewards,sponsor,runOffer} from './platform/rewarded';
+import { islandConfig } from './core/islandTour';
 import { loadCast } from './platform/loadCast';
 import { screenFrame, designFrame, prepareBackdrop } from './ui/backdrop';
 import { Paint } from './ui/paint';
@@ -146,22 +147,34 @@ function act(name: string, value?: number | string) {
       saveStickers(game);
       break;
     case 'hero':
-      game.hero = Number(value);
-      game.playCue('pick', game.hero);
+      if (game.selectHero(Number(value))) game.playCue('pick', game.hero);
       break;
     case 'assist': {
       const slot = game.activitySlot;
-      if(game.mode!=='end'||game.activity!=='island'||game.lastWin!==1||game.islandDirty)return;
-      void sponsor.run('opener',()=>{
-        if(game.mode!=='end'||game.activity!=='island'||game.activitySlot!==slot||game.lastWin!==1)return false;
+      if(game.mode!=='end'||game.activity!=='island'||game.lastWin!==1||game.mentorStage<2||game.islandDirty)return;
+      const result = game.m1Result;
+      void runOffer(game, 'opener', () =>
+        game.mode === 'end' && game.activity === 'island' && game.activitySlot === slot && game.lastWin === 1 &&
+        game.m1Result === result && !!result && !!islandConfig(game.islands,slot)
+      ).then(ok=>{
+        if(!ok)return;
         game.beginActivity('island',slot);
-        return game.grantIslandOpener();
+        game.grantIslandOpener();
       });
       break;
     }
+    case 'skipDrop':
+    case 'skipDropTrial':
+      if (game.mode === 'home' && game.islands.boxes.length === 4)
+        game.beginActivity('island',Number(value),name === 'skipDropTrial',true);
+      break;
     case 'trial':
       game.beginActivity('island', Number(value), true);
       break;
+    case 'special':
+    case 'arena':
+    case 'revenge':
+    case 'encounter':
     case 'island':
     case 'journey':
     case 'drill':
@@ -591,12 +604,13 @@ function frame(now: number) {
       warmed = true;
       readDrive();
       if (game.net) rooms.move(moveX, moveZ);
-      game.frame(elapsed / 1000, moveX, moveZ);
+      // Follow the same positions used by the renderer and the ball overlay.
+      const displayed = game.net ? prediction.sample(game, moveX, moveZ, platform.now()) : game;
+      if (!ui.reading) game.frame(elapsed / 1000, moveX, moveZ, displayed);
       if (game.mode === 'play') {
-        const displayed = prediction.sample(game, moveX, moveZ, platform.now());
         renderer.render(displayed, moveX, moveZ, elapsed);
         g.save();
-        drawEffects(moveX, moveZ, view);
+        drawEffects(moveX, moveZ, view, displayed);
         g.restore();
       }
     }
@@ -621,6 +635,11 @@ function frame(now: number) {
     } else {
       reveal = -1;
       ui.draw(g, game, now, view);
+    }
+    if (ui.reading && (game.joy || moveX || moveZ)) {
+      game.joy = null;
+      game.keys = {};
+      moveX = moveZ = 0;
     }
     if (ui.controls || game.mode === 'end') {
       game.stickerSequence.tick(game, Math.min(0.125, elapsed / 1000));

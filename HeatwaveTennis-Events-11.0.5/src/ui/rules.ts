@@ -109,6 +109,8 @@ export function coachHint(p: Paint, s: ScreenState) {
   if (s.lesson >= 0 || s.drilling) return;
   if (s.phase === 'point' && s.coachHint && !s.net && !s.finalPoint) {
     p.panel(117, 1178, 666, 73, 20, '#061130de');
-    p.ink(s.coachHint, 450, 1214, 37, '#ffef8c', 621);
+    const hint = s.court?.feedback === '追错幻影' ? '看清白光，跟住真球' :
+      s.court?.feedback === '漏接风球' ? '顺着风向，提前跑到落点' : s.coachHint;
+    p.ink(hint, 450, 1214, 37, '#ffef8c', 621);
   }
 }

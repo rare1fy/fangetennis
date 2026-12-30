@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { openWhenReady } from './chestClock';
+import { chestClock, chestSeconds, skipChestWait } from '../src/core/islandTour';
+import { Incentives } from '../src/platform/rewarded';
+import { describe, it, expect, vi } from 'vitest';
 import { Match } from '../src/core/match';
 import { chestTier, finishIsland, islandConfig, tourFrom } from '../src/core/islandTour';
 function setup() {
@@ -39,10 +42,10 @@ describe('Island progression and reward transactions', () => {
       expect(g.islands.cleared[Math.floor(i / 10)]).toBe((i % 10) + 1);
       const tier = i % 10 === 9 ? 3 : i % 10 === 4 || i >= 60 ? 2 : 1;
       expect(chestTier(i)).toBe(tier);
-      const loot = g.takeChest(0);
+      const loot = openWhenReady(g, 0);
       expect(loot).toHaveLength(tier);
       expect(loot.every((x) => g.gear.owned.includes(x.id))).toBe(true);
-      expect(g.takeChest(0)).toEqual([]);
+      expect(openWhenReady(g, 0)).toEqual([]);
       g.home();
     }
     const again = load();
@@ -68,7 +71,7 @@ describe('Island progression and reward transactions', () => {
     expect(again.takeChest(-1)).toEqual([]);
     expect(load().islands.boxes).toEqual(g.islands.boxes);
     expect(islandConfig(again.islands, 4)).toBeUndefined();
-    again.takeChest(0);
+    openWhenReady(again, 0);
     expect(islandConfig(load().islands, 4)?.slot).toBe(4);
   });
   it('offers one non-destructive loan on the same stage after five losses', () => {
@@ -110,8 +113,59 @@ describe('Island progression and reward transactions', () => {
     expect(g.islands.cleared[0]).toBe(2);
     expect(tourFrom({ cleared: [2, 10], boxes: [null, { items: [91] }] })).toEqual({
       ...tourFrom(),
-      m1: { ...tourFrom().m1, stars: [1, 1, ...Array(98).fill(0)] },
+      m1: { ...tourFrom().m1, introSeen: true, stars: [1, 1, ...Array(98).fill(0)] },
       cleared: [2, ...Array(9).fill(0)],
     });
   });
+});
+
+it.each([[0, 300, '05:00'], [4, 1800, '30:00'], [9, 7200, '2:00:00']] as const)(
+  'counts down stage %i across reload and opens once at expiry',
+  (slot, seconds, label) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const load = setup(), g = load();
+      g.islands.cleared[0] = slot;
+      result(g, slot);
+      expect(chestClock(chestSeconds(g.islands.boxes[0]))).toBe(label);
+      expect(g.takeChest(0)).toEqual([]);
+      clock.mockReturnValue(now + seconds * 1000 - 1);
+      const again = load();
+      expect(chestSeconds(again.islands.boxes[0])).toBe(1);
+      expect(again.takeChest(0)).toEqual([]);
+      clock.mockReturnValue(now + seconds * 1000);
+      expect(again.takeChest(0)).toHaveLength(chestTier(slot));
+      expect(load().takeChest(0)).toEqual([]);
+    } finally { clock.mockRestore(); }
+  },
+);
+it('only skips the same chest after a completed video and a successful save', async () => {
+  const load = setup(), g = load();
+  result(g, 0);
+  g.home();
+  result(g, 1);
+  g.home();
+  const [first, other] = g.islands.boxes;
+  const until = first.readyAt;
+  const sponsor = new Incentives();
+  const grant = () => skipChestWait(g, 0, first);
+  const store = { readStore: () => null, writeStore: () => {} };
+  for (const status of ['cancel','error'] as const) {
+    sponsor.init(store, undefined, async () => status);
+    expect(await sponsor.run('skipChest', grant)).toBe(false);
+    expect(first.readyAt).toBe(until);
+  }
+  sponsor.init(store, undefined, async () => 'complete');
+  vi.spyOn(g, 'saveIsland').mockReturnValueOnce(false);
+  expect(await sponsor.run('skipChest', grant)).toBe(false);
+  expect(first.readyAt).toBe(until);
+  const pending = sponsor.run('skipChest', grant);
+  expect(await sponsor.run('skipChest', grant)).toBe(false);
+  expect(await pending).toBe(true);
+  expect(grant()).toBe(false);
+  expect(load().islands.boxes[0].readyAt).toBe(0);
+  expect(g.takeChest(0)).toHaveLength(1);
+  expect(grant()).toBe(false);
+  expect(chestSeconds(other)).toBeGreaterThan(0);
 });

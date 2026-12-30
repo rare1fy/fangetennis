@@ -21,9 +21,9 @@ export const gearEffects = [
   ['每4拍蓄吸附0.2米，每分限用1次', '吸附距离增至 0.4 米'],
   ['扑救后追远球闪步0.32米，冷却8秒', '闪步距离增至 0.65 米'],
   ['每完美 4 次，下个常规回球低弹跳', '落点生成 2 秒冰面，对手踩中打滑'],
-  ['每6次常规球随机球路，连续不重复', '首次落后 3 分，5 秒内触发随机球路'],
-  ['连续完美三拍，下个常规回球减速', '延长网前悬停，随后加速下坠'],
-  ['落后2分跑速+4%，与海浪不叠加', '对手赛点时极限救球，整场一次'],
+  ['每6次常规球随机球路，连续不重复', '首次零分遇赛点，5 秒内触发随机球路'],
+  ['连续完美三拍，下个常规回球过网加速', '过网加速更强，球更快落地'],
+  ['零分遇赛点跑速+4%，与海浪不叠加', '对手赛点时极限救球，整场一次'],
   ['完美接大招，存元素蓄能0.25，冷却3拍', '下个完美常规回球附带简化元素'],
 ];
 export const gearPrice = [4, 12, 36];
@@ -38,13 +38,25 @@ export const duplicateShards = [1, 3, 9];
 const valid = (id: number) => Number.isInteger(id) && id >= 0 && id < 90;
 export const gearSet = (id: number) => (id < 0 ? -1 : Math.floor((id % 30) / 3));
 export const gearTier = (id: number) => Math.floor(id / 30);
+// The item itself rewards a play style. Matching the other slots is optional.
+const strokes = ['底线', '完美', '底线', '网前', '边路', '网前', '边路', '完美', '底线', '完美'] as const;
+export const racketStyle = (id: number) => strokes[gearSet(id)];
+export const attackingShoes = (id: number) => [1, 3, 4, 5, 7].includes(gearSet(id));
+export const itemCharge = (id: number) => (id % 3 === 0 ? 1 : 0.5) + gearTier(id) * 0.25;
+export const guardPercent = (id: number) => 35 + 15 * gearTier(id);
+export function itemTechnique(id: number) {
+  if (!valid(id)) return '';
+  if (id % 3 === 1) return '熔岩、冰滑、火球减速时长 −' + guardPercent(id) + '%，每分一次';
+  const condition = id % 3 === 0 ? racketStyle(id) + '回球' : attackingShoes(id) ? '回击后上网' : '边路回击后回中';
+  return condition + ' · 能量 +' + itemCharge(id) + '，每分一次';
+}
 export const gearName = (id: number) =>
   valid(id) ? gearSets[gearSet(id)] + ' · ' + gearParts[id % 3] : '未装备';
 export const gearOwned = (s: Holder, id: number) => valid(id) && s.gear.owned.includes(id);
 export const gearOwner = (s: Holder, id: number) =>
   valid(id) ? s.gear.slots.findIndex((row) => row[id % 3] === id) : -1;
 export const gearPoints = (id: number) => (valid(id) ? bonus[gearTier(id)][id % 3] : 0);
-export function gearFrom(saved?: Partial<GearBag>): GearBag {
+export function gearFrom(saved?: Partial<GearBag> & { gilded?: number }): GearBag {
   const fresh = !Array.isArray(saved?.owned);
   const owned = fresh ? [0, 1, 2, 3, 4, 5] : [...new Set(saved.owned.filter(valid))];
   const seen = new Set<number>();
@@ -56,11 +68,16 @@ export function gearFrom(saved?: Partial<GearBag>): GearBag {
       return id;
     }),
   );
-  return {
-    owned,
-    slots,
-    shards: Number.isSafeInteger(saved?.shards) && saved.shards >= 0 ? saved.shards : 0,
-  };
+  // One-time refund. The returned bag no longer serializes the old bitmask.
+  let shards = Number.isSafeInteger(saved?.shards) && saved.shards >= 0 ? saved.shards : 0;
+  const old = saved?.gilded;
+  if (Number.isInteger(old) && old > 0 && old < (1 << 30)) {
+    for (let i = 0; i < 30; i++) {
+      if ((old & (1 << i)) && [i, i + 30, i + 60].every(id => owned.includes(id)))
+        shards = Math.min(Number.MAX_SAFE_INTEGER, shards + 18);
+    }
+  }
+  return { owned, slots, shards };
 }
 export function grantGear(s: Holder, id: number) {
   if (!valid(id)) return false;

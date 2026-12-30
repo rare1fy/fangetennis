@@ -15,30 +15,21 @@ export const lessonsByGym = [
 ];
 export const assistSets = [0, 3, 4, 3, 8, 9, 5, 7, 2, 6];
 export const assistHeroes = [2, 1, 1, 3, 5, 5, 2, 4, 0, 3];
-const tactics = [
-  '回中试探',
-  '横向调动',
-  '抢攻空位',
-  '场地节奏',
-  '守擂战',
-  '发球抢攻',
-  '反向变线',
-  '双重考验',
-  '守门战',
-  '馆主战',
-];
-const first = [
-  '初次登岛',
-  '左右开弓',
-  '热身升温',
-  '火热球场',
-  '熔岩守卫',
-  '烈焰发球',
-  '爆裂回击',
-  '火山边缘',
-  '炽热试炼',
-  '赤焰馆主',
-];
+// Keep the ten stops per gym aligned with islandTour's event table. A name
+// describes the court or its story, never a second requirement for a star.
+const chapters = [
+  '初次登岛 左右开弓 热身升温 火热球场 熔岩守卫 烈焰发球 爆裂回击 火山边缘 炽热试炼 赤焰馆主',
+  '踏浪登岸 蓄满电再跑 弹起就冲 全场起立 雷雨守擂 瞄准靶心 侧风来球 云上弹跳 先发制人 雷霆馆主',
+  '冰面试跳 风穿冰谷 乘浪进港 谁丢的香蕉 冰上守擂 看台沸腾 海鸥偷球 靶心反弹 冰面决胜 冰晶馆主',
+  '帽子起飞 风眼救球 小心脚下 迎浪回击 逆风守擂 海鸥逆风 飞越火山 高空急转 挡住第一拍 风铃馆主',
+  '海鸥的把戏 脚下陷阱 真假靶心 风里藏球 幻影守擂 浪中寻球 侧风试探 雷雨双影 识破分身 幻影馆主',
+  '星空靶场 蓄势待发 追星过网 火光照夜 流星守擂 海鸥摘星 卷进风眼 弹地追击 星光抢攻 星辉馆主',
+  '落地加速 再登火山 跨过电网 开局抢攻 爆裂守擂 欢呼加速 瞄准火山口 火山遇龙卷 蓄力冲线 熔岩精英战',
+  '雷云压境 先发强攻 闪电追影 星标靶场 浪尖守擂 反弹追击 雷声与喝彩 香蕉过网 蓄力穿网 雷霆精英战',
+  '香蕉急刹 海鸥绕场 冰风换向 浪上漂移 旋风守擂 雷网滑行 跳出冰谷 爆裂高跳 火山高跳 冰晶精英战',
+  '终岛风眼 海鸥再袭 横风变阵 小心滑倒 浪尖决斗 赛场轮转 远角靶心 火山急转 龙卷倒计时 冠军决战',
+].map(row=>row.split(' '));
+export const tourStageName = (slot:number) => chapters[Math.floor(slot/10)]?.[slot%10] ?? '';
 const lerp = (values: number[], gym: number, k: number) => values[gym] + (values[gym + 1] - values[gym]) * k;
 export function tourProfile(slot: number, losses = 0) {
   const gym = Math.floor(slot / 10),
@@ -80,7 +71,7 @@ export function tourProfile(slot: number, losses = 0) {
     gym,
     i,
     boss,
-    name: slot === 99 ? '冠军决战' : gym === 0 ? first[i] : tactics[i],
+    name: tourStageName(slot),
     reaction: Math.max(0.25, reaction / 1000 - 0.16 * bias) + relief * (0.075 + power * 0.19),
     jitter: 0.064 - power * 0.022,
     correction: 0.145 - power * 0.05,

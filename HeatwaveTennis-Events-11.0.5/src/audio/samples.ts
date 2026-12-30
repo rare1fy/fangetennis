@@ -1,5 +1,5 @@
 import { mini } from '../platform/mini';
-import { loadPack } from '../platform/stream';
+import { loadPack, readPackBytes } from '../platform/stream';
 import { decodeLoop } from './ima';
 import lobby from '../assets/sounds/lobby.wav';
 import battle from '../assets/sounds/battle.wav';
@@ -7,6 +7,8 @@ import climax from '../assets/sounds/climax.wav';
 import air from '../assets/sounds/air.wav';
 import arc from '../assets/sounds/arc.wav';
 import body from '../assets/sounds/body.wav';
+import breakTile from '../assets/sounds/breakTile.wav';
+import gem from '../assets/sounds/gem.wav';
 import bounce0 from '../assets/sounds/bounce0.wav';
 import bounce1 from '../assets/sounds/bounce1.wav';
 import bounce2 from '../assets/sounds/bounce2.wav';
@@ -59,6 +61,8 @@ const sources = {
   air,
   arc,
   body,
+  breakTile,
+  gem,
   bounce0,
   bounce1,
   bounce2,
@@ -170,13 +174,15 @@ export function preloadSamples() {
   if (packedMusic.length) {
     pending.push(
       loadPack('club')
-        .then(() => {
+        .then(async () => {
           const table = (globalThis as typeof globalThis & { __tennisMusic?: Record<string, string> })
             .__tennisMusic;
-          for (const name of packedMusic) {
-            const raw = table?.[name];
-            if (raw) pcm(inlineWav(raw), name);
-          }
+          await Promise.all(
+            packedMusic.map(async (name) => {
+              const raw = table?.[name];
+              if (raw) pcm(raw.startsWith('data:') ? inlineWav(raw) : await readPackBytes(raw), name);
+            }),
+          );
         })
         .catch((err) => console.warn('无法加载背景音乐分包', err)),
     );

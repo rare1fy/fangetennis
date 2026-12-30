@@ -70,10 +70,10 @@ it('keeps the entitlement shared, distinct from the shop, and transactional on s
   expect(next.islands.m1.wear.trail).toBe('trail-star');
 });
 
-it('paints all 16 looks on real shot history and restores the equipped look after a celebration', () => {
+it('paints all 19 looks on real shot history and restores the equipped look after a celebration', () => {
   const { g, load } = career(21);
   const looks = [...shopGoods, ...exclusiveGoods, surfTrail].filter((look) => look.slot === 'trail');
-  expect(looks).toHaveLength(16);
+  expect(looks).toHaveLength(19);
   g.islands.m1.owned = looks.filter((look) => look !== surfTrail).map((look) => look.id);
   const signatures = new Set<string>();
   const commands: string[] = [];
@@ -144,7 +144,7 @@ it('paints all 16 looks on real shot history and restores the equipped look afte
     match.ball.split = true;
     expect(cosmeticTrail(match)).toBeUndefined();
   }
-  expect(signatures.size).toBe(16);
+  expect(signatures.size).toBe(19);
 });
 
 it('announces the shared wave trail only on the first island unlock', () => {

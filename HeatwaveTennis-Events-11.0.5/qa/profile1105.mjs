@@ -43,7 +43,7 @@ try{
  const first=async()=>{await back();return check('base')};
  const nameForm=async v=>{await tap(717,421-edge*.46,300);const name=p.locator('#player-name');await name.waitFor({timeout:2000});assert.equal(await name.inputValue(),(await state()).name);await name.fill(v)};
  const enter=async (next=true)=>{await p.getByRole('button',{name:next?'下一步':'取消'}).tap({timeout:2500});await wait(590);assert.equal(await p.locator('#player-name').count(),0)};
- const select=async id=>{await tap(196+id%3*254,839+Math.floor(id/3)*273+edge*.19);const a=await check('profile');assert.equal(a.selected,id);return a};
+ const select=async id=>{await tap(135+id%6*126,790+Math.floor(id/6)*169+edge*.19);const a=await check('profile');assert.equal(a.selected,id);return a};
  const equip=async id=>{await tap(605,1498+edge*.49);const a=await check('base');assert.equal(a.avatar,id);return a};
  const reload=async()=>{await p.reload({waitUntil:'commit'});await ready();await fit(idx);await check('base')};
  await fit(1); const made=await profile();const old=made.name;assert.equal(made.avatar,0);assert.equal(made.renamed,false);await photo('01-胶囊-新建资料');
@@ -75,7 +75,7 @@ try{
  },to);
  await wait(540);console.log('progress',result.cleared,result.balls);return result;
  };
- const faces=['冲浪柴','闪电虎','冰川企鹅','青柠兔','夜行猫','皇冠狮'];
+ const faces=['热血赤焰','自信雷影','傲娇霜月','元气风铃','神秘夜瞳','闪耀星璃'];
  for(let id=1;id<=5;id++){
   await fit([1,2,0][(id-1)%3]);const r=await advance(id*10-1);
   assert.equal(r.cleared[id-1],9);await profile();await select(id);await record('第'+id+'座主岛第9关，未解锁'+faces[id]);await equip(id-1);
@@ -88,7 +88,7 @@ try{
  await tap(614,1498+edge,1250);assert.equal((await state()).shopView,'success');assert.equal((await state()).balls,fin.balls-200);await photo('19-胶囊-夏日框购买');
  await tap(592,1150,680);const fs2=await state();assert.equal(fs2.shopItem,'frame-gold');assert.equal(fs2.shopView,'detail');await photo('20-胶囊-冠军框预览');
  await tap(614,1498+edge);assert.equal((await state()).frameId,'frame-gold');await first();await photo('21-胶囊-冠军框大厅');await profile();await photo('22-胶囊-冠军框资料');await first();
- await tap(258,1045+edge,860);const pick=await check('pick');console.log('pick',pick.hero);
+ await tap(258,1190+edge,860);const pick=await check('pick');console.log('pick',pick.hero);
  await tap(624,1241+edge*.62,590);const changedHero=await photo('23-胶囊-切换夜瞳');assert.equal(changedHero.hero,4);await tap(587,1473+edge,850);
  const lobby=await photo('24-胶囊-换人后大厅');assert.equal(lobby.avatar,5);assert.equal(lobby.name,nick);assert.equal(lobby.frameId,'frame-gold');assert.equal(lobby.hero,4);
  await tap(89,680-.52*edge);await check('shop');await tap(640,1172,652);assert.equal((await state()).shopItem,'frame-summer');await tap(614,1498+edge);

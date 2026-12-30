@@ -1,4 +1,7 @@
-import type { ScreenState } from '../ui/types';
+import { ShardWorkshop } from './workshop';
+import type { Command, ScreenState } from '../ui/types';
+import { borrowedGear, gearOffer, offersLeft, redeemGearOffer } from '../core/m4Offers';
+import { offerLabel, sponsor } from '../platform/rewarded';
 import { white, yellow, mint, ice, type Paint } from '../ui/paint';
 import { ui, icon } from '../ui/m1Style';
 import { fields } from '../ui/bookArt';
@@ -13,9 +16,22 @@ import {
   gearEffects,
   gearPrice,
   gearParts,
+  gearSets,
   pieceStats,
+  itemTechnique,
 } from './gear';
 import { gearCell, rawGear, burst, GearShowcase } from './showcase';
+
+// A higher-quality piece can still break a set. Preview that trade before
+// spending an incentive, as well as after returning to this screen.
+function trialEffect(slots: number[], id: number) {
+  const old = gearSet(slots[id % 3]), next = gearSet(id);
+  if (old === next) return '原套装不变';
+  const before = slots.filter(i => gearSet(i) === old).length;
+  const after = 1 + slots.filter(i => gearSet(i) === next).length;
+  if (old >= 0 && before >= 2) return gearSets[old] + ' ' + before + '→' + (before - 1) + ' 件';
+  return after >= 2 ? gearSets[next] + ' ' + after + ' 件' : '原装备保留';
+}
 
 export class EquipmentPicker {
   selected = 0;
@@ -23,12 +39,14 @@ export class EquipmentPicker {
   private modalTime = -1;
   private changed = -1;
   private showcase = new GearShowcase();
+  private workshop = new ShardWorkshop();
   begin(s: ScreenState, part: number, target?: number) {
     this.modal = false;
     this.showcase.clear();
+    this.workshop.reset();
     this.changed = -1;
     const wish = s.islands.m1.wish;
-    const current = s.gear.slots[s.hero][part];
+    const current = borrowedGear(s)[part];
     this.selected =
       target >= 0 && target < 90 && target % 3 === part
         ? target
@@ -39,12 +57,12 @@ export class EquipmentPicker {
             : (s.gear.owned.find((id) => id % 3 === part) ?? part);
   }
   dismiss() {
-    if (this.showcase.dismiss()) return true;
+    if (this.workshop.back() || this.showcase.dismiss()) return true;
     const open = this.modal;
     this.modal = false;
     return open;
   }
-  draw(p: Paint, s: ScreenState, back: () => void) {
+  draw(p: Paint, s: ScreenState, back: () => void, act: Command = () => {}) {
     if (this.showcase.visible) {
       this.showcase.draw(p, s, () => {});
       return;
@@ -58,7 +76,13 @@ export class EquipmentPicker {
     const owned = gearOwned(s, id),
       owner = gearOwner(s, id),
       equipped = owner === hero;
+    const loan = s.islands.offers.loan;
+    const local = loan?.hero === hero ? loan : null;
+    const offer = gearOffer(s, id);
+    const label = offer && offerLabel(s, offer);
     const count = slots.filter((i) => gearSet(i) === set).length;
+    const liveCount = local ? borrowedGear(s).filter(i => gearSet(i) === set).length : count;
+    const trial = (offer === 'trial' && !!label) || local?.id === id;
     const price = gearPrice[tier],
       shards = s.gear.shards,
       afford = shards >= price;
@@ -85,11 +109,12 @@ export class EquipmentPicker {
       p.veil(-40, 171, 980, 209);
       p.portrait(hero, 61, 202, ui.slot, fields[hero]);
       p.ink(s.names[hero], 263, 243, ui.section, white, 112);
-      p.ink('已装备', 263, 302, ui.note, ice);
+      p.ink(local ? '常驻装备' : '已装备', 263, 302, ui.note, ice);
       for (let j = 0; j < 3; j++) {
         const cx = 429 + j * 166;
         gearCell(p, slots[j], cx, 251, part === j);
-        p.ink(gearParts[j], cx, 339, ui.note, j === part ? yellow : white, 128);
+        const replaced = local && local.id % 3 === j;
+        p.ink(replaced ? '原' + gearParts[j] : gearParts[j], cx, 339, ui.note, j === part ? yellow : white, 128);
         p.hit(cx - 76, 182, 152, 174, () => this.begin(s, j, slots[j]));
       }
     });
@@ -99,7 +124,7 @@ export class EquipmentPicker {
       const bounce = Math.sin(t * Math.PI);
       const side = 184 + 10 * bounce;
       gearIcon(p, id, 193 - side / 2, 586 - side / 2, side);
-      const tag = marked
+      const tag = loan?.id === id && loan.hero === hero ? '试用中' : marked
         ? '心愿装备'
         : equipped
           ? '已穿戴'
@@ -137,17 +162,18 @@ export class EquipmentPicker {
         icon(p, 'sys', 3, 358, 601, 74);
         p.ink(shards + ' / ' + price, 585, 602, ui.body, white, 352);
         p.ink(
-          afford ? '碎片充足 · 可兑换' : '还差 ' + (price - shards) + ' 碎片',
+          trial ? trialEffect(slots, id) : afford ? '碎片充足 · 可兑换' : '还差 ' + (price - shards) + ' 碎片',
           585,
           663,
           ui.note,
-          afford ? mint : yellow,
+          !trial && afford ? mint : yellow,
+          438,
         );
       } else {
         p.ink(gearTiers[tier], 340, 611, ui.body, gradeColors[tier], 118, 'left');
         if (count >= 2) {
           p.panel(563, 577, 256, 68, 22, '#134d95', '#75d6ff', 3);
-          p.ink('套装 ' + count + '/3  ›', 691, 610, ui.body, yellow, 230);
+          p.ink((local ? '道馆 ' + liveCount : '套装 ' + count) + '/3  ›', 691, 610, ui.body, yellow, 230);
           p.hit(548, 567, 286, 92, () =>
             this.showcase.show(
               slots.find((i) => gearSet(i) === set),
@@ -155,15 +181,15 @@ export class EquipmentPicker {
               p.now,
             ),
           );
-        } else p.text('套装 ' + count + ' / 3', 808, 611, ui.body, yellow, 226, 'right');
+        } else p.text((local ? '道馆 ' : '套装 ') + liveCount + ' / 3', 808, 611, ui.body, yellow, 226, 'right');
       }
-      p.rect(65, 695, 770, 2, '#6495cf87');
-      for (let j = 0; j < 2; j++) {
-        const y = 731 + j * 56,
-          active = count >= j + 2;
-        p.panel(64, y - 21, 100, 42, 13, active ? '#108960' : '#284876', active ? mint : '#5072a7', 2);
-        p.text(j + 2 + ' 件', 114, y, ui.note, active ? mint : ice);
-        p.text(gearEffects[set][j], 187, y, ui.note, active ? mint : '#d5e9ff', 640, 'left');
+      p.rect(65, 686, 770, 2, '#6495cf87');
+      for (let j = 0; j < 3; j++) {
+        const y = 712 + j * 45,
+          active = j === 0 ? borrowedGear(s)[part] === id : liveCount >= j + 1;
+        p.panel(64, y - 18, 100, 36, 12, active ? '#108960' : '#284876', active ? mint : '#5072a7', 2);
+        p.text(j === 0 ? '单件' : j + 1 + ' 件', 114, y, ui.note, active ? mint : ice);
+        p.text(j === 0 ? itemTechnique(id) : gearEffects[set][j - 1], 182, y, ui.note, active ? mint : j === 0 ? yellow : '#d5e9ff', 651, 'left');
       }
     });
     p.shiftY(p.edge * 0.2, () => {
@@ -185,8 +211,10 @@ export class EquipmentPicker {
         if (wish >= 0 && gearTier(wish) === j && wish % 3 === part) icon(p, 'sys', 4, x + 148, 894, 46);
         p.hit(x, 876, 165, 90, () => select((id % 30) + j * 30));
       }
-      icon(p, 'sys', 3, 648, 920, 68);
-      p.ink(shards, 742, 920, ui.body, yellow, 144);
+      p.panel(592, 884, 239, 77, 19, '#10508f', '#7eeaff', 3);
+      icon(p, 'sys', 3, 629, 922, 58);
+      p.ink('工坊 ' + shards + ' ›', 737, 922, 33, yellow, 158);
+      p.hit(592, 875, 250, 100, () => this.workshop.open());
       for (let j = 0; j < 10; j++) {
         const cx = 134 + (j % 5) * 158,
           cy = 1055 + Math.floor(j / 5) * 168;
@@ -205,14 +233,32 @@ export class EquipmentPicker {
             2,
           );
           p.ink(who === hero ? '穿戴中' : s.names[who], cx, cy + 62, ui.note, white, 102);
-        } else if (gearOwned(s, item)) icon(p, 'sys', 7, cx + 46, cy + 45, 44);
-        else if (item === wish) icon(p, 'sys', 4, cx + 46, cy - 48, 62);
-        else if (item !== id) p.panel(cx - 62, cy - 62, 124, 124, 20, '#0213323f');
+        } else if (!gearOwned(s, item)) {
+          p.panel(cx - 60, cy - 60, 120, 120, 17, '#03102ea6');
+          icon(p, 'sys', 8, cx + 40, cy + 39, 52);
+          if (item === wish) icon(p, 'sys', 4, cx + 46, cy - 48, 55);
+        }
         p.hit(cx - 74, cy - 72, 148, 157, () => select(item));
       }
     });
     p.shiftY(p.edge * 0.49, () => {
-      if (s.islandDirty) p.ink('存档失败 · 请重试', 450, 1392, ui.note, yellow);
+      if (s.islandDirty || sponsor.message) p.ink(s.islandDirty ? '存档失败 · 请重试' : sponsor.message, 450, 1392, ui.note, yellow);
+      else if (label) {
+        const tip = offer === 'part' ? '补齐本套缺少的精良件' : s.names[hero] + ' · 道馆暂替' + gearParts[part] + ' 3 场';
+        p.ink(tip, 297, 1374, 31, white, 485);
+        p.ink('每日限 1 次 · 今日共享剩余 ' + offersLeft(s.islands) + ' 次', 297, 1410, ui.note, ice, 487);
+        p.button(558, 1350, 301, 80, label, () => {
+          if (this.selected !== id || this.modal || sponsor.busy) return;
+          void sponsor.run(offer, () => this.selected === id && !this.modal && redeemGearOffer(s, id, hero));
+        }, 'aqua', 34);
+      }
+      else if (loan) {
+        const selected = loan.id === id;
+        const tip = s.names[loan.hero] + '试用 · ' + gearName(loan.id);
+        p.ink(tip + ' · 道馆余 ' + loan.left + ' 场' + (selected ? '' : '  ›'),
+          450, 1392, 32, yellow, 800);
+        if (!selected) p.hit(70, 1354, 760, 73, () => this.begin(s, loan.id % 3, loan.id));
+      }
       else if (wish >= 0 && !marked) {
         icon(p, 'sys', 4, 118, 1392, 54);
         p.ink(
@@ -322,5 +368,6 @@ export class EquipmentPicker {
       );
       g.restore();
     }
+    this.workshop.draw(p, s, act, back, '返回装备');
   }
 }

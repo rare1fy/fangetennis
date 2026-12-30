@@ -1,5 +1,10 @@
+import { hasTreasureChoice } from '../core/treasure';
+import { IslandAlbum } from './m3Album';
+import { tideGoods } from '../core/m1Cosmetics';
+import { nextVisit, routeAfterWin, canField, stampCount } from '../core/m3Career';
 import {PlayerProfile} from './profile';
 import {sponsor} from '../platform/rewarded';
+import { PassportView } from './passport';
 import type { IslandView } from '../islands/layout';
 import { unlocked } from '../core/islandTour';
 import { Voyage } from './islandTour';
@@ -9,6 +14,7 @@ import { gearName, gearTier } from '../equipment/gear';
 import { gearIcon, gradeColors } from '../equipment/art';
 import { cloudScreen, cloudDigit } from './cloud';
 import { CourtCollection, drillHUD } from './circuit';
+import { StoryRules, newGear, gearGuide, readGearGuide } from './storyRules';
 import { rules, coachBar, coachHint } from './rules';
 import { tempo } from '../core/tempo';
 import { choices, selectedLook } from '../present/looks';
@@ -17,7 +23,7 @@ import type { ScreenFrame } from './backdrop';
 import { inside, Paint } from './paint';
 import { courtSweep, sweepDirection, sweepDuration, sweepStep, tapPulse } from './navigationMotion';
 import {M1Shop} from './m1Shop';
-import { drawLobby,goalGym } from './lobby';
+import { drawLobby } from './lobby';
 import {
   createPanelState,
   mentorPanel,
@@ -30,6 +36,7 @@ import {
 } from './panels';
 import { events } from './events';
 import { EquipmentPicker } from '../equipment/picker';
+import { nextChestSlot } from '../core/islandTour';
 import { StickerPicker } from './stickers';
 import { matchBar, versus, podium } from './match';
 import { dialog, roomScreen } from './rooms';
@@ -71,20 +78,80 @@ export function createUI(
     eventHistory: Page[] | null = null;
   const history: Page[] = [];
   const userProfile = new PlayerProfile();
+  const storyRules = new StoryRules();
+  let guideItem: number | undefined;
+  function finishGuide(go:boolean){
+    const id=guideItem;
+    if(id===undefined)return;
+    guideItem=undefined;
+    buttons=[];press=null;
+    readGearGuide(screen);
+    if(go){
+      open('pick');
+      open(('gear'+id%3) as Page);
+      equipment.begin(screen,id%3,id);
+    }
+  }
   const recordsDetail = new RecordsDetail();
   const voyage = new Voyage(renderIslands);
   const chest = new ChestScreen();
   const courtCollection = new CourtCollection();
   const shop=new M1Shop();
+  const album=new IslandAlbum();
+  const passports={week:new PassportView(),cups:new PassportView(),eliteCups:new PassportView()};
+  const select: Command=(name,value)=>{
+    if(name==='cups'){
+      open('islands');
+      voyage.album(9);
+      return;
+    }
+    if(name==='road'){
+      voyage.visit(screen,Number(value)*10+screen.islands.cleared[Number(value)]);
+      open('stages');
+      return;
+    }
+    if(name==='scout'||(name==='hero'&&!canField(screen,Number(value)))) {
+      if(mode==='home'){
+        album.start(screen,0,Number(value));
+        open('album');
+      } else if (mode==='lan') {
+        const dir=(Number(value)-screen.hero+6)%6===1?1:-1;
+        for(let i=1;i<6;i++){
+          const h=(screen.hero+6+i*dir)%6;
+          if(canField(screen,h)){act('hero',h);break}
+        }
+      }
+      return;
+    }
+    act(name,value);
+  };
   let ceremony:{gym:number;master:boolean}|undefined;
   let returnSlot = -1,adjust=false,showResult=false,skip=false,nextSave=0;
 
-  let received: { slot: number; tier: number; slots: number[] };
+  let albumReturn: 'stamps' | 'cups' | undefined;
+  let stampPreview = false;
+  let stageReturn: ReturnType<typeof routeAfterWin>;
+  let seaReturn = false, arenaReturn = false;
+  function returnToSea() {
+    arenaReturn = screen.activity === 'arena';
+    seaReturn = true;
+    act('home');
+  }
   let sail = false;
   function returnToMap(next = false) {
     returnSlot = screen.activitySlot;
     const win = screen.lastWin === 0;
     const r=screen.m1Result;
+    const follow = next && !adjust ? routeAfterWin(screen) : undefined;
+    if (follow) {
+      returnSlot=-1;
+      sail=false;
+      if (follow.album) albumReturn=follow.album;
+      else if (r?.missedStamp && !follow.confirm) {act('rematch');return}
+      else stageReturn=follow;
+      act('home');
+      return;
+    }
     if(!adjust && next && (r?.boss||r?.master)){
      ceremony={gym:Math.floor(returnSlot/10),master:!r.boss};sail=true;act('home');return;
     }
@@ -100,7 +167,11 @@ export function createUI(
       }
     }
     if (next && win && !sail) {
-      act('island', returnSlot + 1);
+      const slot = returnSlot + 1;
+      if (hasTreasureChoice(slot, screen.islands.m1.treasure)) {
+        stageReturn = { label: '下一关', slot, confirm: false };
+        act('home');
+      } else act('island', slot);
       returnSlot = -1;
       return;
     }
@@ -131,10 +202,20 @@ export function createUI(
     open('shop');
     shop.init(1);
   }
+  function lobbyOpen(to: Page, gym?: number) {
+    if (to === 'rewards' && gym !== undefined) {
+      open('islands');
+      voyage.rewards(gym, {label:'返回大厅', back});
+      return;
+    }
+    if (to==='album') album.start(screen,page==='base' && nextVisit(screen)>=0 ? 1 : 0);
+    open(to);
+    if (to === 'islands') voyage.welcome(screen);
+  }
   function open(to: Page, push = true) {
     // Follow the existing breadcrumb when crossing back from a sibling page.
     if (push && history[history.length-1] === to &&
-        ((page === 'rank' && to === 'stats') || (page === 'stats' && to === 'rank'))) {
+        ((page === 'islands' && to === 'week') || (page === 'rank' && to === 'stats') || (page === 'stats' && to === 'rank'))) {
       history.pop();
       push = false;
     }
@@ -146,21 +227,11 @@ export function createUI(
     }
     if(to==='base'){history.length=0;push=false}
     if(to==='shop'&&push)shop.init();
-    if(to==='rewards'){
-      const active=goalGym(screen);open('islands');voyage.rewards(active);return
-    }
+    if(push&&(to==='week'||to==='cups'||to==='eliteCups'))passports[to].start(screen,to);
+    if (to === 'shop' && !push && page === 'stickers') shop.init(2);
     if (to === 'islands' && push) voyage.init(screen);
     if (to === 'collection' && push) courtCollection.reset();
-    if (to === 'boxes') {
-      chest.reset();
-      const prize = screen.islands.pending;
-      const slots = screen.islands.boxes.map((v) => v.items.length);
-      received = {
-        slots,
-        slot: prize ? screen.islands.boxes.indexOf(prize) : 0,
-        tier: prize?.items.length ?? slots[0] ?? 0,
-      };
-    }
+    if (to === 'boxes') chest.reset();
     if (push && page !== to) history.push(page);
     if (to === 'skills') skill = 0;
     if (to === 'practice' && (push || practicePair < 0)) {
@@ -170,7 +241,10 @@ export function createUI(
       practicePair = lead * 10 + (screen.hero === 2 ? 1 : 2);
     }
     if (to === 'gear0' || to === 'gear1' || to === 'gear2') equipment.begin(screen, Number(to[4]));
-    if (to === 'stickers') stickers.begin(screen.stickerSlots,screen.islands.m1.stickers);
+    if (to === 'stickers') {
+      if ((page === 'shop' || page === 'boxes') && !push) stickers.resume(screen.islands.m1.stickers);
+      else stickers.begin(screen.stickerSlots, screen.islands.m1.stickers);
+    }
     if (to === 'mentor') mentor = -1;
     if (to === 'rank') career = false;
     if(to==='profile')userProfile.begin(screen);
@@ -184,11 +258,6 @@ export function createUI(
     panels.popup = null;
   }
   const panels = createPanelState(open, () => act('resume'));
-  function showMentor() {
-    if (!screen.net) act('pause');
-    else act('release');
-    open('mentor', false);
-  }
   function stay() {
     exit = false;
     buttons = [];
@@ -210,15 +279,17 @@ export function createUI(
     // A late pointer-up must never confirm a dialog dismissed by Back.
     press = null;
     if(sponsor.busy)return;
+    if(page==='album'&&album.back()){buttons=[];return}
     if(page==='profile'&&userProfile.back()){buttons=[];return}
     if(page==='collection' && courtCollection.back()){buttons=[];return}
     if(mode==='end'&&showResult){showResult=false;buttons=[];return}
     if(page==='shop'&&shop.back()){buttons=[];return}
     if((page==='islands'||page==='stages')&&voyage.backOverlay()){buttons=[];return}
     if (page === 'boxes') {
-      if (chest.blockBack(clock)) return;
+      if (chest.blockBack(clock)) { buttons = []; return; }
       chest.reset();
     }
+    if (mode === 'end' && (screen.special || screen.activity === 'arena')) return returnToSea();
     if (mode === 'end' && screen.activity === 'island') return returnToMap();
     if (exit) return stay();
     if (page.startsWith('gear') && equipment.dismiss()) {
@@ -265,6 +336,8 @@ export function createUI(
       const fromLobby = mode === 'home';
       const fromRooms = mode === 'lan';
       mode = s.mode;showResult=false;skip=false;
+      storyRules.reset();
+      guideItem=undefined;
       lanStatus = s.lan?.status || '';
       press = null;
       details = false;
@@ -279,8 +352,41 @@ export function createUI(
         warning = '';
       }
       if (mode !== 'pause') exit = false;
-      if (mode === 'home' && returnSlot >= 0) {
-        voyage.init(s, returnSlot, s.lastWin === 0);
+      if (mode === 'home' && albumReturn === 'cups') {
+        albumReturn=undefined;
+        voyage.init(s);
+        open('islands',false);
+        history.push('base');
+        voyage.album(9);
+      } else if (mode === 'home' && albumReturn === 'stamps') {
+        albumReturn=undefined;
+        album.start(s,1,s.hero,true);
+        open('album',false);
+        history.push('base');
+        const count=stampCount(s.islands.m1.stamps);
+        if(stampPreview && count%2){
+          album.guardShopReturn();
+          open('shop');
+          shop.fromAlbum(tideGoods[(count-1)/2],back);
+        }
+        stampPreview=false;
+      } else if(mode==='home' && stageReturn) {
+        const {slot,confirm}=stageReturn;
+        stageReturn=undefined;
+        voyage.visit(s,slot);
+        open('stages',false);
+        history.push('base','islands');
+        if(confirm && !hasTreasureChoice(slot,s.islands.m1.treasure) && s.islands.boxes.length===4 && !s.islands.pending) voyage.proceed(s,true,act,open);
+      } else if (mode === 'home' && seaReturn) {
+        seaReturn = false;
+        voyage.sea.close();
+        if (arenaReturn) voyage.sea.showArena();
+        arenaReturn = false;
+        open('islands', false);
+        history.push('base');
+      } else if (mode === 'home' && returnSlot >= 0) {
+        if (!sail && s.lastWin === 1) voyage.visit(s, returnSlot);
+        else voyage.init(s, returnSlot, s.lastWin === 0);
         if (sail) {
           open('islands', false);
           history.push('base');
@@ -300,7 +406,7 @@ export function createUI(
         open('practice', false);
         history.push(...practiceHistory);
         practiceHistory = null;
-      } else if (mode !== 'pause' || page !== 'mentor')
+      } else
         open(mode === 'pause' && !exit ? 'settings' : 'base', false);
       if (fromLobby && mode === 'lan' && lanStatus === 'menu') sweep = 1;
       if (fromRooms && mode === 'home') sweep = -1;
@@ -340,14 +446,43 @@ export function createUI(
         picker = target ? Math.min(1, picker + step) : Math.max(0, picker - step);
         pickerAt = picker === target ? 0 : now;
       }
-      drawLobby(p, s, act, open, slide, present, picker, back, details, () => {
+      drawLobby(p, s, select, lobbyOpen, slide, present, picker, back, details, () => {
         details = !details;
       },showCollection,page === 'pick');
     } else if(page==='shop'){
-      shop.draw(p,s,back,()=>open('stickers'),()=>open('islands'));
+      shop.draw(p, s, back, sticker => {
+        if (history[history.length - 1] === 'stickers') {
+          history.pop();
+          open('stickers', false);
+        }
+        else open('stickers');
+        stickers.focus(sticker);
+      }, (tide,honor) => {
+        if(tide||honor){album.start(s,tide?1:0);open('album')}
+        else open('islands');
+      });
+    } else if (page === 'album') {
+      album.draw(p,s,{
+        back,
+        field: i => {select('hero',i);back()},
+        visit: (slot,hero) => {
+          if(hero!==undefined)select('hero',hero);
+          if(slot<0 || !s.islands.m1.introSeen && !s.islands.cleared[0] && !s.islands.losses[0]) {
+            lobbyOpen('islands');return;
+          }
+          voyage.visit(s,slot);
+          open('stages');
+        },
+        preview: item => {open('shop');shop.fromAlbum(item,back)},
+      });
     } else if (page === 'boxes') {
+      const reserved = history[history.length - 1] === 'stickers' ? stickers.pendingSticker : undefined;
+      const preferred = (reserved === undefined ? -1 : s.islands.boxes.findIndex(box => box.sticker === reserved));
       chest.draw(p, {
-        ...received,state:s,
+        state: s,
+        slots: s.islands.boxes.map(box => box.items.length),
+        slot: preferred >= 0 && !s.islands.pending ? preferred : nextChestSlot(s.islands),
+        tier: s.islands.pending?.items.length ?? 0,
         resume:()=>{
           history.length=0;history.push('base','islands');
           voyage.init(s);open('stages',false);
@@ -368,8 +503,14 @@ export function createUI(
         p,
         s,
         (name, value) => {
-          if(name==='resultDetails'){showResult=!showResult;buttons=[]}
+          if(name==='sea') returnToSea();
+          else if(name==='resultDetails'){showResult=!showResult;buttons=[]}
           else if(name==='skipResult'){skip=true;buttons=[]}
+          else if(name==='stampAlbum'){stampPreview=true;albumReturn='stamps';act('home')}
+          else if(name==='fieldRecruit' && canField(s,Number(value))) {
+            act('hero',value);
+            returnToMap(true);
+          }
           else if(name==='adjust'){adjust=true;returnToMap()}
           else if (name === 'advanceTour') returnToMap(true);
           else if (name === 'map') returnToMap();
@@ -378,24 +519,49 @@ export function createUI(
         present,showResult,skip,
       );
     else if (mode === 'lan' && s.lan.status === 'cloud') cloudScreen(p, s, act);
-    else if (mode === 'lan') roomScreen(p, s, act, room, digit, warning);
+    else if (mode === 'lan') roomScreen(p, s, select, room, digit, warning);
     else if (mode === 'error') {
       p.backplate();
       dialog(p, '球场启动失败', '无法显示 3D 球场\n请开启 WebGL 后重试', 8, '返回大厅', () => act('home'));
     } else {
       switch (page) {
+        case 'week':
+        case 'cups':
+        case 'eliteCups':
+          passports[page].draw(p,s,back,()=>history[history.length-1]==='islands'?back():lobbyOpen('islands'),id=>{
+            if(id<0){open('gear0');return}
+            open(('gear'+id%3) as Page);
+            equipment.begin(s,id%3,id);
+          });
+          break;
         case 'gear0':
         case 'gear1':
         case 'gear2':
-          equipment.draw(p, s, back);
+          equipment.draw(p,s,back,act);
           break;
         case 'islands':
         case 'stages':
-          voyage.draw(p, s, page === 'stages', !!press, act, open, back);
+          voyage.draw(p, s, page === 'stages', !!press, act, (to, visitHero) => {
+            if (to==='album' && visitHero !== undefined) {
+              album.start(s,1,visitHero,true);
+              album.guardCeremony();
+            } else if (to==='album') {
+              voyage.album(9);
+              return;
+            }
+            open(to);
+          }, back);
           break;
-        case 'stickers':
-          stickers.draw(p, act, back);
+        case 'stickers': {
+          const { boxes, pending, m1 } = s.islands;
+          const reserved = [...new Set([...boxes, pending].map(box => box?.sticker)
+            .filter(id => id !== undefined && !m1.stickers.includes(id)))];
+          stickers.draw(p, act, back, () => {
+            open('shop');
+            shop.openDraw(back);
+          }, m1.tickets, reserved, () => open('boxes'));
           break;
+        }
         case 'collection':
           courtCollection.draw(p, s, act, back, id => {
             open('shop');
@@ -412,7 +578,8 @@ export function createUI(
           events(p, s, back, act, panels);
           break;
         case 'settings':
-          settings(p, s, act, open, back, panels);
+          settings(p, s, (name, value) => name === 'home' && s.activity === 'arena'
+            ? returnToSea() : act(name, value), open, back, panels);
           break;
         case 'profile':
           userProfile.draw(p,s,back,()=>open('stats'));
@@ -451,10 +618,15 @@ export function createUI(
             else {
               if (s.drilling) drillHUD(p, s, act, leave);
               else if (s.lesson >= 0) coachBar(p, s, act, leave);
-              else matchBar(p, s, act, showMentor, leave);
-              if (mode === 'play') coachHint(p, s);
+              else matchBar(p, s, act, leave);
+              if (mode === 'play' && !exit) {
+                coachHint(p,s);
+                const wasReading=storyRules.active;
+                storyRules.draw(p,s);
+                if(!wasReading && storyRules.active)press=null;
+              }
             }
-          } else drawLobby(p,s,act,open,slide,present,0,back,false,undefined,showCollection);
+          } else drawLobby(p,s,act,lobbyOpen,slide,present,0,back,false,undefined,showCollection);
       }
       if (exit)
         dialog(
@@ -464,12 +636,21 @@ export function createUI(
             ? s.lan.ranked
               ? '离开本场排位会被判负'
               : '离开后，对手也会结束本场比赛'
-            : '退出后，本场比赛无法继续',
+            : s.activity === 'arena' ? '退赛算负，暂停可保留当前比分' : '退出后，本场比赛无法继续',
           3,
           '退出比赛',
-          () => act('home'),
+          () => s.activity === 'arena' ? returnToSea() : act('home'),
           stay,
         );
+    }
+    if(mode==='home' && !sponsor.busy && ((page==='boxes' && chest.atTray) ||
+       ((page==='islands'||page==='stages') && !voyage.overlay))){
+      const item=newGear(s);
+      if(item!==undefined){
+        if(guideItem!==item)press=null;
+        guideItem=item;
+        gearGuide(p,s,item,finishGuide);
+      }
     }
     g.restore();
     if (entering) {
@@ -490,7 +671,7 @@ export function createUI(
   function pointer(type: 'down' | 'move' | 'up' | 'cancel', x: number, y: number, id: number) {
     if (!screen) return false;
     if(sponsor.busy){press=null;return true}
-    const modal = exit || mode !== 'play' || page !== 'base';
+    const modal = storyRules.active || exit || mode !== 'play' || page !== 'base';
     if (type === 'down') {
       if (press) return modal;
       // A dialog puts its buttons after the blocking scrim, hence reverse order.
@@ -509,7 +690,7 @@ export function createUI(
         id,
         button,
         inside: true,
-        pan: !voyage.overlay && (page === 'islands' || page === 'stages') &&
+        pan: guideItem===undefined && !voyage.overlay && (page === 'islands' || page === 'stages') &&
           y > 268 - edgeInset && y < (page === 'stages' ? 945 : 1400) + edgeInset ? y : undefined,
         swipe:
           mode === 'home' &&
@@ -536,7 +717,7 @@ export function createUI(
     if (type === 'cancel') return true;
     if (touch.swipe && Math.abs(x - touch.x) > Math.max(44, Math.abs(y - touch.y) * 1.3)) {
       if (page === 'stickers') stickers.flip(x < touch.x ? 1 : -1, clock);
-      else act('hero', (screen.hero + (x < touch.x ? 1 : 5)) % 6);
+      else select('hero', (screen.hero + (x < touch.x ? 1 : 5)) % 6);
     } else if (touch.button && hitButton(touch.button, x, y)) {
       tapSpark = { x, y, at: clock };
       act('cue', 'tap');
@@ -550,6 +731,14 @@ export function createUI(
   function key(k: string) {
     if (!screen) return false;
     if(sponsor.busy)return true;
+    if(storyRules.active){
+      if(k==='Enter'||k===' '){press=null;buttons=[];storyRules.confirm(screen)}
+      return true;
+    }
+    if(guideItem!==undefined){
+      if(k==='Escape'||k==='Enter'||k===' ')finishGuide(k!=='Escape');
+      return true;
+    }
     if (k === 'Escape') {
       back();
       return true;
@@ -559,6 +748,14 @@ export function createUI(
       return true;
     }
     if (exit || panels.popup !== null) return true;
+    if (page === 'islands' && voyage.introducing) {
+      if (k === 'Enter' || k === ' ') {
+        buttons = [];
+        press = null;
+        voyage.nextLine(screen, open);
+      }
+      return true;
+    }
     if (page === 'boxes'||page==='shop'||showResult||((page==='islands'||page==='stages')&&voyage.overlay)) return true;
     if (page === 'islands' || page === 'stages') {
       if (k === 'Enter' || k === ' ') voyage.proceed(screen, page === 'stages', act, open);
@@ -588,12 +785,15 @@ export function createUI(
       (mode === 'home' || (mode === 'lan' && lanStatus === 'menu')) &&
       (k === 'ArrowLeft' || k === 'ArrowRight')
     ) {
-      act('hero', (screen.hero + (k === 'ArrowLeft' ? 5 : 1)) % 6);
+      select('hero', (screen.hero + (k === 'ArrowLeft' ? 5 : 1)) % 6);
       return true;
     }
     if (k === 'Enter' || k === ' ') {
-      if (mode === 'home' && page === 'base') open('islands');
-      else if (mode === 'end' && (screen.islandAward||screen.m1Result?.master) && screen.activity === 'island') returnToMap(true);
+      if (mode === 'home' && page === 'base') lobbyOpen('islands');
+      else if (mode === 'end' && (screen.special || screen.activity === 'arena')) returnToSea();
+      else if (mode === 'end' && screen.activity === 'island' && screen.m1Result &&
+        (screen.lastWin === 0 || screen.m1Result.master || screen.islands.boxes.length >= 4))
+        returnToMap(screen.lastWin === 0 || screen.m1Result.master);
       else if (page === 'pick') back();
       else if (mode === 'end') act('rematch');
       else if (mode === 'pause') act('resume');
@@ -607,12 +807,13 @@ export function createUI(
     pointer,
     key,
     wheel(delta: number) {
-      if (voyage.overlay||page !== 'islands' && page !== 'stages') return false;
+      if (guideItem!==undefined||voyage.overlay||page !== 'islands' && page !== 'stages') return false;
       voyage.wheel(page === 'stages', -delta);
       return true;
     },
+    get reading(){return storyRules.active && screen?.mode==='play' && screen.activity==='island' && !screen.net},
     get controls() {
-      return mode === 'play' && page === 'base' && !exit && panels.popup == null;
+      return !storyRules.active && mode === 'play' && page === 'base' && !exit && panels.popup == null;
     },
     get page() {
       return page;

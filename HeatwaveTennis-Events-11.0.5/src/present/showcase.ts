@@ -26,6 +26,7 @@ export type PresentPlayer = (
   sheet?: CanvasImageSource,
   portraitHeight?: number,
   defeated?: boolean,
+  honor?: number,
 ) => void;
 
 export function createShowcase(renderer: T.WebGLRenderer) {
